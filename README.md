@@ -166,8 +166,7 @@ gets an average when at least five of the years have a measurement for it, and a
 
 When a measurement is added, the past year is written into its sensors' statistics, the average sensors included, each
 measurement at its own date. Every later measurement is written at its own date as well, whenever Syke publishes it.
-Charts that read statistics, such as [apexcharts-card](https://github.com/RomRider/apexcharts-card)'s, therefore work from
-the first day.
+Charts that read statistics, such as Home Assistant's own statistics graph card, therefore work from the first day.
 
 ## Hydrology card
 
