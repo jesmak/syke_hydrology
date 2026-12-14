@@ -11,19 +11,7 @@ import { property, state } from "lit/decorators.js";
 
 import { GestureDetector, isTappable } from "./actions";
 import type { Gesture } from "./actions";
-import {
-    CLASS_COLORS,
-    CLASS_ICONS,
-    DAYS_AHEAD,
-    DAYS_BACK,
-    averageChart,
-    axis,
-    dayAt,
-    differenceChart,
-    winterChart,
-    winterSpan,
-    xOf,
-} from "./charts";
+import { CLASS_COLORS, CLASS_ICONS, averageChart, axis, dayAt, differenceChart, winterChart, winterSpan, xOf } from "./charts";
 import type { ChartFrame, Drawn, WinterPoint } from "./charts";
 import { CARD_VERSION } from "./const";
 import {
@@ -58,9 +46,9 @@ import { browserLanguage, translate } from "./localize/localize";
 import { lineRest, measureLine, placeDialog } from "./look";
 import type { LineFit, LinePart } from "./look";
 import { cardEntities, partsOf, stationEntities, stationSensor } from "./sensors";
-import { heightPx, removedOptions, rowsOf, validChartRows, validHeight } from "./size";
+import { heightPx, removedOptions, rowsOf, validCount, validHeight } from "./size";
 import { styles } from "./styles";
-import { CHARTS, LAYOUTS } from "./types";
+import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, LAYOUTS } from "./types";
 import type { CardData, Day, IceData, IceEvent, MeasurementData, SykeCardConfig } from "./types";
 
 const RETRY_MS = 60_000;
@@ -156,7 +144,13 @@ export class SykeHydrologyCard extends LitElement {
         if (!CHARTS.includes(config.chart ?? "average")) {
             fail("invalid_chart");
         }
-        if (!validChartRows(config.chart_rows)) {
+        if (!validCount(config.days_back, DAYS_BACK)) {
+            fail("invalid_days_back");
+        }
+        if (!validCount(config.days_ahead, DAYS_AHEAD)) {
+            fail("invalid_days_ahead");
+        }
+        if (!validCount(config.chart_rows, CHART_ROWS)) {
             fail("invalid_chart_rows");
         }
         if (!validHeight(config.height)) {
@@ -713,10 +707,13 @@ export class SykeHydrologyCard extends LitElement {
         const number = (value: number, decimals: number, signed?: boolean) => this.number(value, decimals, signed);
         const tip = (pointed: Day) => this.measurementTip(data, pointed);
         const snow = data.measurement === SNOW_COURSE;
+        const { days_back, days_ahead } = this.config ?? {};
+        const back = days_back ?? DAYS_BACK.preferred;
+        const ahead = days_ahead ?? DAYS_AHEAD.preferred;
         if (this.config?.chart === "difference" && !snow) {
             const unit = differenceIn(data.unit, 0).unit ?? "";
             return {
-                ...differenceChart(data, day, this.size, number),
+                ...differenceChart(data, back, day, this.size, number),
                 legend: html`<span>${this.text("card.difference_legend", { unit })}</span>`,
                 tip,
             };
@@ -724,7 +721,8 @@ export class SykeHydrologyCard extends LitElement {
         return {
             ...averageChart(
                 data,
-                snow ? snowSpan(day) : [addDays(day, -DAYS_BACK), addDays(day, DAYS_AHEAD)],
+                // A snow course follows the season until it is given days of its own.
+                snow && !days_back && typeof days_ahead !== "number" ? snowSpan(day) : [addDays(day, -back), addDays(day, ahead)],
                 day,
                 this.size,
                 number,

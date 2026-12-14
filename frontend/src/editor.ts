@@ -12,11 +12,12 @@ import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { translate } from "./localize/localize";
 import { isIce, measurementOf } from "./sensors";
-import { CHARTS, CHART_ROWS, LAYOUTS } from "./types";
+import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, LAYOUTS } from "./types";
 import type { SykeCardConfig } from "./types";
 
 type FormData = Record<string, unknown>;
 
+/** Shown in the form but left out of the configuration. */
 const DEFAULTS: FormData = {
     layout: "full",
     chart: "average",
@@ -41,10 +42,13 @@ export class SykeHydrologyCardEditor extends LitElement {
         }
         return html`<ha-form
             .hass=${this.hass}
-            .data=${{ ...DEFAULTS, ...this.config }}
+            .data=${{ ...this.defaults(), ...this.config }}
             .schema=${this.schema(this.hass)}
             .computeLabel=${(entry: { name: string }) => this.text(`editor.${entry.name}`)}
-            .computeHelper=${(entry: { name: string }) => helperOf((key) => this.text(key), entry.name)}
+            .computeHelper=${(entry: { name: string }) =>
+                entry.name === "days_back" && this.isSnow()
+                    ? this.text("editor.snow_days_helper")
+                    : helperOf((key) => this.text(key), entry.name)}
             @value-changed=${this.valueChanged}
         ></ha-form>`;
     }
@@ -52,7 +56,11 @@ export class SykeHydrologyCardEditor extends LitElement {
     private schema(hass: HomeAssistant): FormData[] {
         const text = (key: string) => this.text(key);
         const ice = isIce(hass, this.config.entity);
-        const snow = measurementOf(hass, this.config.entity) === SNOW_COURSE;
+        const snow = this.isSnow();
+        const count = (name: string, { least, most }: { least: number; most: number }) => ({
+            name,
+            selector: { number: { min: least, max: most, step: 1, mode: "box" } },
+        });
         const part = (name: string) => ({ name, selector: { boolean: {} } });
         return [
             layoutField(LAYOUTS, text),
@@ -61,10 +69,22 @@ export class SykeHydrologyCardEditor extends LitElement {
             { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
             // The ice and a snow course are always drawn against the average.
             ...(ice || snow ? [] : [dropdown("chart", CHARTS, text)]),
-            { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
+            ...(ice ? [] : [count("days_back", DAYS_BACK)]),
+            // The difference has nothing ahead of today.
+            ...(ice || (!snow && this.config.chart === "difference") ? [] : [count("days_ahead", DAYS_AHEAD)]),
+            count("chart_rows", { least: ice ? CHART_ROWS.leastIce : CHART_ROWS.least, most: CHART_ROWS.most }),
             ...(ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")]),
             interactionsSection(),
         ];
+    }
+
+    private isSnow(): boolean {
+        return measurementOf(this.hass, this.config.entity) === SNOW_COURSE;
+    }
+
+    /** A snow course's days follow the season until they are set, so it has no default for them. */
+    private defaults(): FormData {
+        return this.isSnow() ? DEFAULTS : { ...DEFAULTS, days_back: DAYS_BACK.preferred, days_ahead: DAYS_AHEAD.preferred };
     }
 
     private valueChanged(event: CustomEvent<{ value: FormData }>): void {
@@ -73,13 +93,13 @@ export class SykeHydrologyCardEditor extends LitElement {
         // The form's values with the configuration's keys in their order, so the YAML doesn't reshuffle at every change.
         const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
         const config = Object.fromEntries(order.map((key) => [key, value[key]])) as SykeCardConfig;
-        // The defaults are shown in the form but left out of the configuration.
+        const defaults = this.defaults();
         for (const [key, set] of Object.entries(config)) {
-            if (set === undefined || set === null || set === "" || set === DEFAULTS[key]) {
+            if (set === undefined || set === null || set === "" || set === defaults[key]) {
                 delete config[key];
             }
         }
-        const waits = typedOnly(config, this.config, ["title", "chart_rows"]);
+        const waits = typedOnly(config, this.config, ["title", "days_back", "days_ahead", "chart_rows"]);
         this.config = config;
         this.typing.changed(waits);
     }

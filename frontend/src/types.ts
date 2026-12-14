@@ -7,8 +7,12 @@ export const LAYOUTS: Layout[] = ["full", "line"];
 export type ChartKind = "average" | "difference";
 export const CHARTS: ChartKind[] = ["average", "difference"];
 
-/** The chart's height in a sections view's rows, its axis included. */
-export const CHART_ROWS = { least: 2, most: 8, preferred: 3 };
+/** The chart's height in a sections view's rows, its axis included. On one row the ice's limits would be on each other. */
+export const CHART_ROWS = { least: 1, leastIce: 2, most: 8, preferred: 3 };
+
+/** The days a measurement's chart covers back from today and ahead of it. The integration keeps a year of measurements. */
+export const DAYS_BACK = { least: 7, most: 365, preferred: 90 };
+export const DAYS_AHEAD = { least: 0, most: 365, preferred: 60 };
 
 /** The parts that can be left out: the tiles of a measurement, and the layers and the dates of the ice. */
 type Part = "show_tiles" | "show_layers" | "show_season";
@@ -27,6 +31,9 @@ export interface SykeCardConfig extends LovelaceCardConfig, ActionsConfig, Parti
     icon?: string;
     /** How a daily measurement is drawn: against its average year, or as its difference from it. */
     chart?: ChartKind;
+    /** Left out, 90 and 60, or a snow course's by the season. Not used for the ice. */
+    days_back?: number;
+    days_ahead?: number;
     chart_rows?: number;
     /** The card's height in pixels, for a dashboard fitted by the pixel. Set in YAML only. */
     height?: number;

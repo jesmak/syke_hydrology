@@ -178,8 +178,9 @@ Charts that read statistics, such as Home Assistant's own statistics graph card,
 </p>
 
 The integration comes with a dashboard card for one of a station's sensors. A measurement is drawn against its normal
-year, the station's long-term average, 90 days back and 60 ahead. Any of a station's ice sensors draws the ice instead:
-what it bears, how thick it is, how old the measurement is, and the winter so far against the average one.
+year, the station's long-term average, over the past months and the coming ones. Any of a station's ice sensors draws
+the ice instead, with what it bears, how thick it is, how old the measurement is, and the winter so far against the
+average one.
 
 The card asks the integration for the measurements and the averages, so it doesn't depend on what the recorder has
 kept. A station with several measurements gets a card for each, which can sit in different sections.
@@ -201,7 +202,9 @@ is in the editor, which shows those that the chosen sensor has a use for.
 | `icon`              | string  | An icon in place of the sensor's, or the ice's                                                                                                                           |                                               |
 | `entity`            | string  | A measurement sensor, or its long-term average, for the measurement. Any of a station's ice sensors, its ice bearing, freeze-up and break-up dates included, for the ice | required                                      |
 | `chart`             | string  | How a daily measurement is drawn. `average` against its long-term average, `difference` as its difference from the average. Not used for the ice or a snow course        | `average`                                     |
-| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 2 to 8                                                                                                           | `3`                                           |
+| `days_back`         | number  | How many days back a measurement's chart reaches, from 7 to 365. Not used for the ice                                                                                    | `90`, or the winter for a snow course         |
+| `days_ahead`        | number  | How many days ahead the average is drawn, from 0 to 365. Not used for the ice or with `chart: difference`                                                                | `60`, or the winter for a snow course         |
+| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 1 to 8. The ice's chart is never lower than 2                                                                    | `3`                                           |
 | `show_tiles`        | boolean | The figures under a measurement's chart                                                                                                                                  | `true`                                        |
 | `show_layers`       | boolean | The snow, the snow ice and the clear ice of the newest ice measurement                                                                                                   | `true`                                        |
 | `show_season`       | boolean | The freeze-up and the break-up, under the ice's chart and as lines on it                                                                                                 | `true`                                        |
@@ -213,20 +216,22 @@ is in the editor, which shows those that the chosen sensor has a use for.
 ### A measurement
 
 The newest value is at the top, with its difference from the day's average under it. The chart shows the measurement for
-90 days back, a dot on the newest, and the average for 90 days back and 60 ahead, the days ahead shaded. Under it are
-the day's average, the change in seven days and the value a year ago. One that wasn't measured is a dash. A water level
-in metres differs from its average by centimetres, so the difference is in centimetres.
+90 days back, a dot on the newest, and the average for 90 days back and 60 ahead, the days ahead shaded. `days_back` and
+`days_ahead` change these, up to a year each way, as the integration keeps a year of measurements. Under it are the
+day's average, the change in seven days and the value a year ago. One that wasn't measured is a dash. A water level in
+metres differs from its average by centimetres, so the difference is in centimetres.
 
 A gap of up to a month in the average, such as between the days a snow course is measured on, is drawn across. A longer
 one stays a gap, such as a surface temperature's under the ice.
 
 A snow course is measured only a few times a winter, so its chart covers the winter instead. From the spring to the
 autumn it is the past winter, with today near the right edge. Through the autumn the chart reaches further ahead, until
-the coming winter's average shows beside the past winter's measurements, and by February only the new winter is left. Out
+the coming winter's average shows beside the past winter's measurements, and by February only the new winter is left.
+With `days_back` or `days_ahead` set, the chart covers those days all year round, and the one left out is 90 or 60. Out
 of season the card has no reading, but tells when the last one was measured. Under the chart are the day's average, the
 measurement before the newest, and the average year's peak with its day. A sum of precipitation has these figures too.
 
-With `chart: difference` the chart shows the difference from the average on each of the 90 days instead:
+With `chart: difference` the chart shows the difference from the average on each of the days back instead:
 
 <p>
 <img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-difference-light.png#gh-light-mode-only" width="440" alt="The water level's difference from its average on each of the past 90 days, as bars below zero, between 5 and 10 cm below">
@@ -316,6 +321,16 @@ entity: sensor.koivujarvi_water_level
 chart: difference
 chart_rows: 2
 show_tiles: false
+```
+
+The past two weeks of the surface temperature and the average of the next one, on a card of four rows with its figures:
+
+```yaml
+type: custom:syke-hydrology-card
+entity: sensor.koivujarvi_surface_water_temperature
+days_back: 14
+days_ahead: 7
+chart_rows: 1
 ```
 
 What the ice bears on one row, which opens the whole card:
