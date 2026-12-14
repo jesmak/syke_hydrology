@@ -6,8 +6,8 @@ comes with a dashboard card that draws them.
 
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/dashboard-light.png#gh-light-mode-only" width="1000" alt="A dashboard of a lake in late March, drawn with the integration's card. The ice card shows the winter's bearing thickness at each measurement against the walking, snowmobile and car limits and a dashed long-term average, with the freeze-up and the average freeze-up and break-up, and tells that the ice bears a car. The snow course, water level and surface water temperature cards each show the past three months against a dashed long-term average that continues two months ahead, with the difference from the average beside the newest value">
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/dashboard-dark.png#gh-dark-mode-only" width="1000" alt="A dashboard of a lake in late March, drawn with the integration's card. The ice card shows the winter's bearing thickness at each measurement against the walking, snowmobile and car limits and a dashed long-term average, with the freeze-up and the average freeze-up and break-up, and tells that the ice bears a car. The snow course, water level and surface water temperature cards each show the past three months against a dashed long-term average that continues two months ahead, with the difference from the average beside the newest value">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/dashboard-light.png#gh-light-mode-only" width="1000" alt="A dashboard of a lake in late March, drawn with the integration's card. The ice card shows the winter's bearing thickness at each measurement against the walking, snowmobile and car limits and a dashed long-term average, with the freeze-up and the average freeze-up and break-up, the layers of the ice, and the title tells that the ice bears a car. The snow course card shows the winter, and the water level and surface water temperature cards the past three months, against a dashed long-term average that continues ahead of today, with the difference from the average under the newest value and three figures to compare it with under the chart">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/dashboard-dark.png#gh-dark-mode-only" width="1000" alt="A dashboard of a lake in late March, drawn with the integration's card. The ice card shows the winter's bearing thickness at each measurement against the walking, snowmobile and car limits and a dashed long-term average, with the freeze-up and the average freeze-up and break-up, the layers of the ice, and the title tells that the ice bears a car. The snow course card shows the winter, and the water level and surface water temperature cards the past three months, against a dashed long-term average that continues ahead of today, with the difference from the average under the newest value and three figures to compare it with under the chart">
 
 The data in the picture is made up. The cards are the integration's own, see [Hydrology card](#hydrology-card).
 
@@ -171,10 +171,10 @@ Charts that read statistics, such as Home Assistant's own statistics graph card,
 ## Hydrology card
 
 <p>
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-measurement-light.png#gh-light-mode-only" width="400" alt="A lake's water level card. The newest value, 81.74 m, 8 cm below the average, and a chart of the past three months against a dashed long-term average that continues two months ahead, with today marked">
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-measurement-dark.png#gh-dark-mode-only" width="400" alt="A lake's water level card. The newest value, 81.74 m, 8 cm below the average, and a chart of the past three months against a dashed long-term average that continues two months ahead, with today marked">
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-ice-light.png#gh-light-mode-only" width="400" alt="A lake's ice card in March. 39 cm of bearing ice, which bears a car, measured four days ago. The winter's measurements against the walking, snowmobile and car limits and a dashed average, with the freeze-up six days later than on average and the average break-up 38 days away">
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-ice-dark.png#gh-dark-mode-only" width="400" alt="A lake's ice card in March. 39 cm of bearing ice, which bears a car, measured four days ago. The winter's measurements against the walking, snowmobile and car limits and a dashed average, with the freeze-up six days later than on average and the average break-up 38 days away">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-measurement-light.png#gh-light-mode-only" width="400" alt="A lake's water level card. The newest value, 81.74 m, 8 cm below the average, and a chart of the past three months against a dashed long-term average that continues two months ahead, with today marked. Under it the average, the past week's change and the value a year ago">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-measurement-dark.png#gh-dark-mode-only" width="400" alt="A lake's water level card. The newest value, 81.74 m, 8 cm below the average, and a chart of the past three months against a dashed long-term average that continues two months ahead, with today marked. Under it the average, the past week's change and the value a year ago">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-ice-light.png#gh-light-mode-only" width="400" alt="A lake's ice card in March. 39 cm of bearing ice, which bears a car, measured four days ago. The winter's measurements against the walking, snowmobile and car limits and a dashed average. Under it the layers of the ice, the freeze-up six days later than on average and the average break-up 38 days away">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-ice-dark.png#gh-dark-mode-only" width="400" alt="A lake's ice card in March. 39 cm of bearing ice, which bears a car, measured four days ago. The winter's measurements against the walking, snowmobile and car limits and a dashed average. Under it the layers of the ice, the freeze-up six days later than on average and the average break-up 38 days away">
 </p>
 
 The integration comes with a dashboard card for one of a station's sensors. A measurement is drawn against its normal
@@ -190,31 +190,41 @@ and the log says which line to add, change or remove.
 
 ### Card options
 
-The card has a visual editor. Add **SYKE hydrology** from the card picker and choose a sensor. The options can also be
-written by hand, and `height_mode`, `height` and `max_height` only by hand. In a sections view the layout tab sets the
-card's height. They are for where there is no layout tab, such as a masonry or panel view, or a stack or other card the
-card is inside, even in a sections view.
+The card has a visual editor. Add **SYKE hydrology** from the card picker and choose a sensor. Every option but `height`
+is in the editor, which shows those that the chosen sensor has a use for.
 
-| Name          | Type   | Description                                                                                                                                                                                                                                                                                                                | Default                                                                         |
-| ------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `type`        | string | `custom:syke-hydrology-card`                                                                                                                                                                                                                                                                                               | required                                                                        |
-| `entity`      | string | A measurement sensor, or its long-term average, for the measurement. Any of a station's ice sensors, its ice bearing, freeze-up and break-up dates included, for the ice                                                                                                                                                   | required                                                                        |
-| `chart`       | string | How a measurement is drawn. `average` against its long-term average, `difference` as its difference from the average. Not used for the ice                                                                                                                                                                                 | `average`                                                                       |
-| `height_mode` | string | How tall the card is. `auto` fits its content, `fixed` keeps it at `height`, `max` lets it grow up to `max_height`. Held lower than its content, the card [draws less](#sizes). A height in grid rows, set in the layout tab of a sections view, is used instead                                                           | `fixed` when `height` is set, `max` when only `max_height` is, otherwise `auto` |
-| `height`      | number | The card's height in pixels, for `fixed`                                                                                                                                                                                                                                                                                   |                                                                                 |
-| `max_height`  | number | The card's greatest height in pixels, for `max`                                                                                                                                                                                                                                                                            |                                                                                 |
-| `row_step`    | string | How the card rounds its height on automatic rows in a sections view, with `height_mode` `auto` or `max`. `full` rounds it up to whole rows, so the cards under it stay on the rows. `half` rounds it up to half rows, which saves space but can leave the cards under it half a row off the rows of the sections beside it | `full`                                                                          |
+| Name                | Type    | Description                                                                                                                                                              | Default                                       |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `type`              | string  | `custom:syke-hydrology-card`                                                                                                                                             | required                                      |
+| `layout`            | string  | `full` is the whole card. `line` is the reading on one row, and a tap on it opens the whole card                                                                         | `full`                                        |
+| `title`             | string  | The card's title. A space hides it. With a title of your own, what the ice bears is told under it                                                                        | The measurement's name, or what the ice bears |
+| `icon`              | string  | An icon in place of the sensor's, or the ice's                                                                                                                           |                                               |
+| `entity`            | string  | A measurement sensor, or its long-term average, for the measurement. Any of a station's ice sensors, its ice bearing, freeze-up and break-up dates included, for the ice | required                                      |
+| `chart`             | string  | How a daily measurement is drawn. `average` against its long-term average, `difference` as its difference from the average. Not used for the ice or a snow course        | `average`                                     |
+| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 2 to 8                                                                                                           | `3`                                           |
+| `show_tiles`        | boolean | The figures under a measurement's chart                                                                                                                                  | `true`                                        |
+| `show_layers`       | boolean | The snow, the snow ice and the clear ice of the newest ice measurement                                                                                                   | `true`                                        |
+| `show_season`       | boolean | The freeze-up and the break-up, under the ice's chart and as lines on it                                                                                                 | `true`                                        |
+| `height`            | number  | The card's height in pixels, for a dashboard fitted by the pixel. Never less than the parts need, and rounded up to whole rows in a sections view                        |                                               |
+| `tap_action`        | object  | What a tap on the reading, or on a date of the ice, does, as a Home Assistant action on its sensor                                                                       | `more-info`                                   |
+| `hold_action`       | object  | What holding one does                                                                                                                                                    | `none`                                        |
+| `double_tap_action` | object  | What a double tap on one does                                                                                                                                            | `none`                                        |
 
 ### A measurement
 
-The newest value is at the top, with its difference from the day's average. The chart shows the measurement for 90 days
-back, a dot on the newest, and the average for 90 days back and 60 ahead, the days ahead shaded. Under it, the average's
-years and where the average goes in the coming two months. A water level in metres differs from its average by
-centimetres, so the difference is in centimetres.
+The newest value is at the top, with its difference from the day's average under it. The chart shows the measurement for
+90 days back, a dot on the newest, and the average for 90 days back and 60 ahead, the days ahead shaded. Under it are
+the day's average, the change in seven days and the value a year ago. One that wasn't measured is a dash. A water level
+in metres differs from its average by centimetres, so the difference is in centimetres.
 
 A gap of up to a month in the average, such as between the days a snow course is measured on, is drawn across. A longer
-one stays a gap, such as a surface temperature's under the ice. A measurement out of season, such as a snow course in
-summer, shows when it was last measured.
+one stays a gap, such as a surface temperature's under the ice.
+
+A snow course is measured only a few times a winter, so its chart covers the winter instead. From the spring to the
+autumn it is the past winter, with today near the right edge. Through the autumn the chart reaches further ahead, until
+the coming winter's average shows beside the past winter's measurements, and by February only the new winter is left. Out
+of season the card has no reading, but tells when the last one was measured. Under the chart are the day's average, the
+measurement before the newest, and the average year's peak with its day. A sum of precipitation has these figures too.
 
 With `chart: difference` the chart shows the difference from the average on each of the 90 days instead:
 
@@ -225,15 +235,17 @@ With `chart: difference` the chart shows the difference from the average on each
 
 ### The ice
 
-The header tells the bearing thickness, what it bears and how old the measurement is. The chart runs from November to
-the middle of May. Each measurement's bearing thickness is a dot in the colour of what it bears, against the station's
-walking, snowmobile and car limits and the average bearing thickness. The freeze-up and the break-up are solid lines,
-their averages dashed. Under the chart, the freeze-up and the break-up against their averages, or the average day of
-the one still to come.
+The title tells what the ice bears, with the bearing thickness beside it and the measurement's day and age under it. The
+chart runs from November to the middle of May. Each measurement's bearing thickness is a dot in the colour of what it
+bears, against the station's walking, snowmobile and car limits and the average bearing thickness. The freeze-up and the
+break-up are solid lines, their averages dashed. Under the chart are the measurement's layers, the snow, the snow ice and
+the clear ice, and then the freeze-up and the break-up against their averages, or the average day of the one still to
+come.
 
 Before the winter's first measurement, the chart shows last winter's measurements as a faint dotted line to compare
-with, and the card says there is no ice, when the ice was last measured, and when the lake freezes on average. A
-measurement older than the station's limit is marked, and the card says the ice may have weakened since.
+with, and the card says there is no ice and when it was last measured. A measurement older than the station's limit is
+told in the past tense and in a warning colour, with a note that the ice may have weakened since. When new data can't be
+read twice in a row, the card says so instead of showing the ice as it was. Other measurements stay drawn.
 
 A station that only records the freeze-up and break-up dates gets the dates and their averages.
 
@@ -246,21 +258,33 @@ it.
 
 ### Sizes
 
-In a sections view the card is the section's full width by default, and can be made as narrow as 6 columns. On
-automatic rows it ends on whole rows, or on half rows with `row_step: half`, and the chart takes the room left over.
-Room the chart gets beyond its own height first widens its gaps to the header and the legend, by up to 20 px each, and
-the chart grows by the rest. The same goes for a card held taller than its content.
+The card's height follows from its options and its sensor, never from its width or the day's data, and is whole rows of
+a sections view. Only `height` outside a sections view is exact to the pixel. With the default options every card is 6
+rows, so a measurement and the ice end level beside each other. Without its figures, or its layers and dates, a card is
+5 rows. The chart takes 3 rows of these, or as many as `chart_rows` says. In a sections view the card is one section
+wide, and never wider.
 
-Held lower than its content needs, by rows set in the layout tab or by `height_mode`, the card draws less instead of
-cutting anything off. The chart shrinks first, down to 90 px, then the legend under it goes. Lower still, a measurement
-becomes its value on one row, with the past and coming weeks under it in two rows. The ice becomes what it bears, with a
-gauge of its thickness against the limits, and on one row what it bears and the measurement's age. A card without a
-title is centred in the room it has. The card fits one row at its smallest.
+With `layout: line` the card is one row, from 6 columns up. It has the reading and its difference from the average, or
+what the ice bears and how old the measurement is. A tap on it opens the whole card over it.
 
 <p>
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-rows-light.png#gh-light-mode-only" width="500" alt="Three cards held low. The surface water temperature on one row, the water level on two rows with its past and coming weeks under the value, and the ice on three rows, bearing a car, with a gauge of its 39 cm against the limits and the average">
-<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-rows-dark.png#gh-dark-mode-only" width="500" alt="Three cards held low. The surface water temperature on one row, the water level on two rows with its past and coming weeks under the value, and the ice on three rows, bearing a car, with a gauge of its 39 cm against the limits and the average">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-lines-light.png#gh-light-mode-only" width="500" alt="Three cards of one row each. The ice bears a car, 39 cm measured four days ago. The water level is 81.74 m, 8 cm below the average. The surface water temperature is 0.3 °C, at the average">
+<img src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/hydrology-lines-dark.png#gh-dark-mode-only" width="500" alt="Three cards of one row each. The ice bears a car, 39 cm measured four days ago. The water level is 81.74 m, 8 cm below the average. The surface water temperature is 0.3 °C, at the average">
 </p>
+
+### Colours
+
+The colours come from the theme. These can be changed with variables in a theme:
+
+| Variable                                                               | What it colours                                       |
+| ---------------------------------------------------------------------- | ----------------------------------------------------- |
+| `--syke-measured-color`                                                | The measurements, and the days above the average      |
+| `--syke-average-color`                                                 | The average, and the days below it                    |
+| `--syke-freeze-color`, `--syke-thaw-color`                             | The freeze-up and the break-up                        |
+| `--syke-does-not-bear-color`, `--syke-walking-color`                   | Ice that doesn't bear, and ice that bears a person    |
+| `--syke-snowmobile-color`, `--syke-car-color`                          | Ice that bears a snowmobile, and ice that bears a car |
+| `--syke-old-color`                                                     | An old ice measurement                                |
+| `--syke-snow-color`, `--syke-snow-ice-color`, `--syke-clear-ice-color` | The layers of the ice                                 |
 
 ## Examples
 
@@ -284,14 +308,22 @@ sections:
         entity: sensor.koivujarvi_surface_water_temperature
 ```
 
-The water level's difference from its average, held to four rows of a sections view:
+The water level's difference from its average, on a lower card of four rows:
 
 ```yaml
 type: custom:syke-hydrology-card
 entity: sensor.koivujarvi_water_level
 chart: difference
-grid_options:
-  rows: 4
+chart_rows: 2
+show_tiles: false
+```
+
+What the ice bears on one row, which opens the whole card:
+
+```yaml
+type: custom:syke-hydrology-card
+layout: line
+entity: sensor.koivujarvi_ice_bears
 ```
 
 An automation that tells when the ice first bears a walker:
@@ -309,6 +341,19 @@ actions:
         The ice at Koivujärvi bears a person walking,
         {{ states('sensor.koivujarvi_ice_bearing_thickness') }} cm of bearing ice.
 ```
+
+## Upgrading from 1.x
+
+The sensors, their history and the integration's settings carry over. Only the card changed. A card with an option that
+is gone shows an error that names it until it is removed.
+
+- **`height_mode`, `max_height` and `row_step`** are gone. The card's height follows from its options, as
+  [Sizes](#sizes) says. Rows set for the card in the layout tab no longer change it. For a taller or a lower chart, set
+  `chart_rows`. `height` in pixels still works.
+- **The small forms a card took when it was held low** are gone with them. For a card of one row, set `layout: line`.
+- **The card is at most one section wide** in a sections view, and narrower than a section only with `layout: line`.
+- **A snow course's chart covers the winter,** in place of the past three months. `chart: difference` no longer changes
+  it.
 
 ## Data
 
@@ -370,7 +415,7 @@ built card doesn't match `frontend/`, run `git config core.hooksPath .githooks` 
 | `card.py`                       | Serving the card and keeping its dashboard resource                  |
 | `websocket.py`                  | The command the card asks a sensor's measurements and averages with  |
 | `translations/<language>.json`  | Home Assistant UI texts                                              |
-| `frontend/src/`                 | The card: its forms, charts, data, editor and texts                  |
+| `frontend/src/`                 | The card: its layouts, charts, data, editor and texts                |
 
 The README's screenshots come from made-up data, written by `docs/screenshots.py` into `docs/screenshots.json`.
 

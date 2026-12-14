@@ -181,6 +181,8 @@ def measurement(key: str, entity: str, unit: str, points: list, average, window:
 LEVEL = f"{STATION}_water_level"
 TEMPERATURE = f"{STATION}_surface_water_temperature"
 BEARS = f"{STATION}_ice_bears"
+FREEZE = f"{STATION}_freeze_up"
+BREAK = f"{STATION}_break_up"
 SNOW_WATER = f"{SNOW_COURSE}_snow_water_equivalent"
 
 ice = {
@@ -213,6 +215,8 @@ states = {
     LEVEL: sensor(levels[-1][1], "Koivujärvi Water level", unit_of_measurement="m", measured=yesterday, height_system="N2000"),
     TEMPERATURE: sensor(temperatures[-1][1], "Koivujärvi Surface water temperature", unit_of_measurement="°C", measured=yesterday),
     BEARS: sensor("car", "Koivujärvi Ice bears", device_class="enum", options=["does_not_bear", "walking", "snowmobile", "car"]),
+    FREEZE: sensor(iso(FREEZE_UP), "Koivujärvi Freeze-up", device_class="date"),
+    BREAK: sensor(iso(BREAK_UP), "Koivujärvi Break-up", device_class="date"),
     SNOW_WATER: sensor(SNOW[-1][1], "Honkavaara Snow water equivalent", unit_of_measurement="mm", measured=iso(SNOW[-1][0])),
 }
 
@@ -237,6 +241,9 @@ entities = {
     LEVEL: entry("water_level", "koivujarvi", "mdi:waves-arrow-up", 2),
     TEMPERATURE: entry("surface_temperature", "koivujarvi", "mdi:thermometer-water", 1),
     BEARS: entry("ice_bearing_class", "koivujarvi", "mdi:snowflake"),
+    # The card shows the dates of the ice only for a station that has their sensors.
+    FREEZE: entry("freeze_up", "koivujarvi", "mdi:snowflake"),
+    BREAK: entry("break_up", "koivujarvi", "mdi:waves"),
     SNOW_WATER: entry("snow_water_equivalent", "honkavaara", "mdi:snowflake-melt", 0),
 }
 devices = {"koivujarvi": {"name": "Koivujärvi"}, "honkavaara": {"name": "Honkavaara"}}
@@ -255,20 +262,10 @@ dashboard = {
     ],
 }
 
-# The forms a card takes when held low: one row, two rows and three.
-rows = {
+lines = {
     "type": "sections",
     "max_columns": 1,
-    "sections": [
-        {
-            "type": "grid",
-            "cards": [
-                card(TEMPERATURE, grid_options={"rows": 1}),
-                card(LEVEL, grid_options={"rows": 2}),
-                card(BEARS, grid_options={"rows": 3}),
-            ],
-        }
-    ],
+    "sections": [{"type": "grid", "cards": [card(entity, layout="line") for entity in (BEARS, LEVEL, TEMPERATURE)]}],
 }
 
 plan = {
@@ -284,7 +281,7 @@ plan = {
         {"name": "hydrology-measurement", "width": 420, "card": card(LEVEL)},
         {"name": "hydrology-ice", "width": 420, "card": card(BEARS)},
         {"name": "hydrology-difference", "width": 420, "card": card(LEVEL, chart="difference")},
-        {"name": "hydrology-rows", "width": 500, "view": rows},
+        {"name": "hydrology-lines", "width": 500, "view": lines},
     ],
 }
 

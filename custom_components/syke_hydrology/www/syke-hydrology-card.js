@@ -1,4 +1,4 @@
-/*! syke-hydrology-card 1.1.1 | MIT License */
+/*! syke-hydrology-card 2.0.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -596,6 +596,61 @@ function r5(r6) {
   return n4({ ...r6, state: true, attribute: false });
 }
 
+// src/actions.ts
+var HOLD_MS = 500;
+var DOUBLE_TAP_MS = 250;
+function hasAction(action) {
+  return action !== void 0 && action.action !== "none";
+}
+function isTappable(config) {
+  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
+}
+var GestureDetector = class {
+  constructor(config, fire) {
+    this.config = config;
+    this.fire = fire;
+    this.held = false;
+  }
+  pointerDown(event) {
+    this.held = false;
+    clearTimeout(this.holdTimer);
+    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
+      this.holdTimer = setTimeout(() => {
+        this.held = true;
+        this.fire("hold");
+      }, HOLD_MS);
+    }
+  }
+  pointerUp() {
+    clearTimeout(this.holdTimer);
+  }
+  click() {
+    if (this.held) {
+      this.held = false;
+      return;
+    }
+    if (!hasAction(this.config()?.double_tap_action)) {
+      this.fire("tap");
+      return;
+    }
+    if (this.tapTimer !== void 0) {
+      clearTimeout(this.tapTimer);
+      this.tapTimer = void 0;
+      this.fire("double_tap");
+      return;
+    }
+    this.tapTimer = setTimeout(() => {
+      this.tapTimer = void 0;
+      this.fire("tap");
+    }, DOUBLE_TAP_MS);
+  }
+  dispose() {
+    clearTimeout(this.holdTimer);
+    clearTimeout(this.tapTimer);
+    this.tapTimer = void 0;
+  }
+};
+
 // src/data.ts
 var DAY_MS = 864e5;
 var WINTER_STARTS = 7;
@@ -606,7 +661,7 @@ function daysBetween(from, to) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 function today(hass, now = /* @__PURE__ */ new Date()) {
-  const zone = hass?.locale?.time_zone === "server" ? hass.config?.time_zone : void 0;
+  const zone = hass?.config?.time_zone;
   return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
 function averageOn(average, day, back = 0) {
@@ -640,12 +695,15 @@ function averageLine(data, from, to) {
   }
   return days.filter(([day]) => day >= from && day <= to);
 }
+function averageAt(data, day) {
+  return averageLine(data, day, day)[0][1];
+}
 function currentPoint(data, day) {
   const last = data.points.at(-1);
   return last && daysBetween(last[0], day) <= data.window ? last : void 0;
 }
 function difference(data, point) {
-  const average = averageOn(data.average, point[0], data.average_back);
+  const average = averageAt(data, point[0]);
   return average === void 0 ? void 0 : point[1] - average;
 }
 function differenceIn(unit, value) {
@@ -704,43 +762,99 @@ function aYearOn(day) {
 function eventIn(event, winter) {
   return event?.day && inWinter(event.day, winter) ? event.day : void 0;
 }
-function lastMeasured(data) {
-  return data.kind === "measurement" ? data.points.at(-1)?.[0] : data.measurements.at(-1)?.day;
-}
-function ticks(low, high, count) {
-  const raw = (high - low) / Math.max(count - 1, 1) || Math.abs(high) || 1;
-  const magnitude = 10 ** Math.floor(Math.log10(raw));
-  const step2 = ([1, 2, 5, 10].find((nice) => nice * magnitude >= raw - 1e-12) ?? 10) * magnitude;
-  const first = Number((Math.floor(low / step2 + 1e-9) * step2).toFixed(10));
-  const last = Number((Math.ceil(high / step2 - 1e-9) * step2).toFixed(10));
-  const values = [];
-  for (let value = first; value <= last + step2 / 2; value += step2) {
-    values.push(Number(value.toFixed(10)) || 0);
+var SNOW_COURSE = "snow_water_equivalent";
+function snowSpan(day) {
+  const year = Number(day.slice(0, 4));
+  const between = (from, to, share2) => addDays(from, Math.round(share2 * daysBetween(from, to)));
+  const november = `${year - 1}-11-01`;
+  const autumn = `${year}-10-01`;
+  if (day < `${year}-03-01`) {
+    const january = Math.min(1, daysBetween(`${year}-01-01`, day) / 31);
+    return [between(`${year - 1}-01-15`, november, january), addDays(day, 60)];
   }
-  const decimals = Math.max(0, -Math.floor(Math.log10(step2) + 1e-9));
-  return { values, decimals, low: first, high: last };
+  if (day < autumn) {
+    const soon = addDays(day, 10);
+    const may = `${year}-05-15`;
+    return [november, soon > may ? soon : may];
+  }
+  const share = daysBetween(autumn, day) / daysBetween(autumn, `${year + 1}-01-01`);
+  return [between(november, `${year}-01-15`, share), addDays(day, 10 + Math.round(50 * share))];
+}
+var DAILY = ["water_level", "discharge", "surface_temperature", "areal_snow_water_equivalent"];
+function isDaily(data) {
+  return DAILY.includes(data.measurement);
+}
+var NEAR_DAYS = 3;
+function valueNear(data, day) {
+  let best;
+  for (const [measured, value] of data.points) {
+    const away = Math.abs(daysBetween(measured, day));
+    if (away <= NEAR_DAYS && (!best || away < best.away)) {
+      best = { value, away };
+    }
+  }
+  return best?.value;
+}
+function weekChange(data, point) {
+  const day = addDays(point[0], -7);
+  const before = data.points.find(([measured]) => measured === day);
+  return before && point[1] - before[1];
+}
+function previousPoint(data, shown) {
+  return shown ? data.points.filter(([day]) => day < shown[0]).at(-1) : data.points.at(-1);
+}
+function averagePeak(data) {
+  const days = Object.entries(data.average);
+  return days.length ? days.reduce((best, each) => each[1] > best[1] ? each : best) : void 0;
+}
+function steps(low, high, most) {
+  const raw = (high - low) / Math.max(most, 1) || 1;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 5, 10].find((nice) => nice * magnitude >= raw - 1e-12) ?? 10) * magnitude;
+  const values = [];
+  for (let index = Math.ceil(low / step - 1e-9); index <= high / step + 1e-9; index++) {
+    values.push(Number((index * step).toFixed(10)) || 0);
+  }
+  return { values, decimals: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) };
 }
 
 // src/charts.ts
 function dayAt(frame, x2) {
-  const share = Math.min(1, Math.max(0, (x2 - frame.left) / (frame.right - frame.left || 1)));
-  return addDays(frame.from, Math.round(share * frame.days));
+  return addDays(frame.from, Math.round(Math.min(1, Math.max(0, x2 / (frame.width || 1))) * frame.days));
 }
 function xOf(frame, day) {
-  return frame.left + daysBetween(frame.from, day) / frame.days * (frame.right - frame.left);
+  return daysBetween(frame.from, day) / frame.days * frame.width;
 }
 var DAYS_BACK = 90;
 var DAYS_AHEAD = 60;
-var SPARK_DAYS = 30;
 var CLASS_COLORS = {
   does_not_bear: "var(--syke-does-not-bear-color, var(--error-color, #db4437))",
   walking: "var(--syke-walking-color, var(--amber-color, #ffc107))",
   snowmobile: "var(--syke-snowmobile-color, var(--cyan-color, #00bcd4))",
-  car: "var(--syke-car-color, var(--success-color, #43a047))"
+  car: "var(--syke-car-color, var(--green-color, #4caf50))"
 };
-var TOP = 16;
-var BOTTOM = 18;
-var CHAR = 6.2;
+var CLASS_ICONS = {
+  does_not_bear: "mdi:water-alert",
+  walking: "mdi:walk",
+  snowmobile: "mdi:snowmobile",
+  car: "mdi:car"
+};
+var TOP = 28;
+var BOTTOM = 8;
+var LINE_GAP = 45;
+var NUMBER_HEIGHT = 15;
+var LABEL_GAP = 34;
+var LABEL_SIDE = 14;
+function scale(values, height) {
+  let low = values.length ? Math.min(...values) : 0;
+  let high = values.length ? Math.max(...values) : 1;
+  if (high - low < 1e-6) {
+    low -= 0.5;
+    high += 0.5;
+  }
+  const inner = Math.max(1, height - TOP - BOTTOM);
+  return { low, high, y: (value) => TOP + (high - value) / (high - low) * inner };
+}
 function path(points) {
   let drawn = "";
   let open = false;
@@ -754,174 +868,202 @@ function path(points) {
   }
   return drawn;
 }
-function monthStarts(from, to) {
-  const days = [];
-  for (let day = from; day <= to; day = addDays(day, 1)) {
-    if (day.endsWith("-01")) {
-      days.push(day);
+function scaleLines(s4, height) {
+  const perPixel = (s4.high - s4.low) / Math.max(1, height - TOP - BOTTOM);
+  return steps(s4.low - (BOTTOM - 2) * perPixel, s4.high + (TOP - 2) * perPixel, height / LINE_GAP);
+}
+function plates(marks, height) {
+  const drawn = [];
+  let above = -Infinity;
+  for (const { y: y3, content } of [...marks].sort((a3, b3) => a3.y - b3.y)) {
+    const top = y3 - NUMBER_HEIGHT / 2;
+    if (top >= 1 && top + NUMBER_HEIGHT <= height - 1 && top >= above) {
+      drawn.push(b2`<span class="look-plate number" style="top: ${top.toFixed(1)}px">${content}</span>`);
+      above = top + NUMBER_HEIGHT;
     }
   }
-  return days;
+  return drawn;
 }
-function labelRoom(labels) {
-  return Math.ceil(Math.max(...labels.map((label) => label.length), 1) * CHAR) + 8;
+var vertical = (kind, x2, height) => w`<line class=${kind} x1=${x2} x2=${x2} y1="0" y2=${height}></line>`;
+function drawing({ width, height }, content, numbers) {
+  return b2`<svg width=${width} height=${height} aria-hidden="true">${content}</svg>${numbers}`;
 }
-function todayLine(x2, height, text) {
-  return w`<line class="today" x1=${x2} x2=${x2} y1=${TOP} y2=${height - BOTTOM}></line>
-        <text class="today-label" x=${x2} y=${TOP - 4} text-anchor="middle">${text}</text>`;
+var JOINED_DAYS = 100;
+function joined(points) {
+  return points.flatMap(
+    (point, index) => index && daysBetween(points[index - 1][0], point[0]) > JOINED_DAYS ? [[point[0], void 0], point] : [point]
+  );
 }
-function averageChart(data, today2, width, height, f3) {
-  const from = addDays(today2, -DAYS_BACK);
-  const to = addDays(today2, DAYS_AHEAD);
+function averageChart(data, [from, to], today2, size, number, sparse = false) {
+  const { width, height } = size;
+  const frame = { from, days: daysBetween(from, to), width };
   const measured = data.points.filter(([day]) => day >= from && day <= today2);
   const average = averageLine(data, from, to);
-  const values = [...measured.map(([, value]) => value), ...average.flatMap(([, value]) => value === void 0 ? [] : [value])];
-  const axis = ticks(Math.min(...values), Math.max(...values), 4);
-  const { low, high } = axis;
-  const labels = axis.values.map((value) => f3.number(value, axis.decimals));
-  const left = labelRoom(labels);
-  const frame = { from, days: DAYS_BACK + DAYS_AHEAD, left, right: width - 4 };
-  const x2 = (day) => xOf(frame, day);
-  const y3 = (value) => TOP + (1 - (value - low) / (high - low)) * (height - TOP - BOTTOM);
-  const last = measured.at(-1);
-  const chart = w`<svg class="chart" width=${width} height=${height} role="img">
-        <rect class="future" x=${x2(today2)} y=${TOP} width=${x2(to) - x2(today2)} height=${height - TOP - BOTTOM}></rect>
-        ${axis.values.map(
-    (value, index) => w`<line class="grid" x1=${left} x2=${width - 4} y1=${y3(value)} y2=${y3(value)}></line>
-                <text x=${left - 5} y=${y3(value) + 4} text-anchor="end">${labels[index]}</text>`
-  )}
-        ${monthStarts(from, to).map((day) => w`<text x=${x2(day)} y=${height - 4} text-anchor="middle">${f3.day(day)}</text>`)}
-        <path class="average" d=${path(average.map(([day, value]) => [x2(day), value === void 0 ? void 0 : y3(value)]))}></path>
-        <path class="measured" d=${path(measured.map(([day, value]) => [x2(day), y3(value)]))}></path>
-        ${last ? w`<circle class="last" cx=${x2(last[0])} cy=${y3(last[1])} r="3.5"></circle>` : A}
-        ${todayLine(x2(today2), height, f3.text("card.today"))}
-    </svg>`;
-  return { chart, frame };
+  const values = [...measured, ...average].map(([, value]) => value).filter((value) => value !== void 0);
+  const s4 = scale([...sparse ? [0] : [], ...values], height);
+  const lines = scaleLines(s4, height);
+  const now = xOf(frame, today2);
+  const line = (points) => path(points.map(([day, value]) => [xOf(frame, day), value === void 0 ? void 0 : s4.y(value)]));
+  const plot = drawing(
+    size,
+    w`<rect class="future" x=${now} y="0" width=${width - now} height=${height}></rect>
+            ${lines.values.map((value) => w`<line class="grid" x1="0" x2=${width} y1=${s4.y(value)} y2=${s4.y(value)}></line>`)}
+            <path class="average" d=${line(average)}></path>
+            <path class="measured" d=${line(joined(measured))}></path>
+            ${(sparse ? measured : measured.slice(-1)).map(
+      ([day, value]) => w`<circle class="last" cx=${xOf(frame, day)} cy=${s4.y(value)} r="3.5"></circle>`
+    )}
+            ${vertical("today", now, height)}`,
+    plates(
+      lines.values.map((value) => ({ y: s4.y(value), content: number(value, lines.decimals) })),
+      height
+    )
+  );
+  return { frame, plot };
 }
-function differenceChart(data, today2, width, height, f3) {
-  const from = addDays(today2, -DAYS_BACK);
+function differenceChart(data, today2, size, number) {
+  const { width, height } = size;
+  const from = addDays(today2, -DAYS_BACK - 1);
+  const frame = { from, days: DAYS_BACK + 2, width };
+  const averages = new Map(averageLine(data, addDays(from, 1), today2));
   const bars = [];
   for (const [day, value] of data.points) {
-    const average = day >= from && day <= today2 ? averageOn(data.average, day, data.average_back) : void 0;
+    const average = averages.get(day);
     if (average !== void 0) {
       bars.push([day, differenceIn(data.unit, value - average).value]);
     }
   }
-  const values = bars.map(([, value]) => value);
-  const top = Math.max(0, ...values);
-  const bottom = Math.min(0, ...values);
-  const pad = (top - bottom || 1) * 0.12;
-  const high = top + (top > 0 ? pad : pad / 3);
-  const low = bottom - (bottom < 0 ? pad : pad / 3);
-  const decimals = top - bottom >= 3 ? 0 : 1;
-  const marks = [.../* @__PURE__ */ new Set([0, ...bottom < 0 ? [bottom] : [], ...top > 0 ? [top] : []])];
-  const labels = marks.map((value) => (value > 0 ? "+" : "") + f3.number(value, decimals));
-  const left = labelRoom(labels);
-  const frame = { from, days: DAYS_BACK, left, right: width - 4 };
-  const x2 = (day) => xOf(frame, day);
-  const y3 = (value) => TOP + (1 - (value - low) / (high - low)) * (height - TOP - BOTTOM);
-  const bar = Math.max((width - left - 4) / DAYS_BACK * 0.8, 0.8);
-  const chart = w`<svg class="chart" width=${width} height=${height} role="img">
-        ${marks.map(
-    (value, index) => w`<line class=${value === 0 ? "zero" : "grid"} x1=${left} x2=${width - 4} y1=${y3(value)} y2=${y3(value)}></line>
-                <text x=${left - 5} y=${y3(value) + 4} text-anchor="end">${labels[index]}</text>`
-  )}
-        ${bars.map(
-    ([day, value]) => w`<rect class=${value > 0 ? "bar-above" : "bar-below"} x=${x2(day) - bar / 2} width=${bar} y=${Math.min(y3(value), y3(0))} height=${Math.abs(y3(value) - y3(0))}></rect>`
-  )}
-        ${monthStarts(from, today2).map((day) => w`<text x=${x2(day)} y=${height - 4} text-anchor="middle">${f3.day(day)}</text>`)}
-    </svg>`;
-  return { chart, frame };
-}
-function sparkline(data, today2, height) {
-  const from = addDays(today2, -SPARK_DAYS);
-  const to = addDays(today2, SPARK_DAYS);
-  const width = 200;
-  const measured = data.points.filter(([day]) => day >= from && day <= today2);
-  const average = averageLine(data, from, to);
-  const values = [...measured.map(([, value]) => value), ...average.flatMap(([, value]) => value === void 0 ? [] : [value])];
-  const low = Math.min(...values);
-  const high = Math.max(...values);
-  const x2 = (day) => daysBetween(from, day) / (SPARK_DAYS * 2) * width;
-  const y3 = (value) => 2 + (1 - (value - low) / (high - low || 1)) * (height - 4);
-  return w`<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" height=${height}>
-        <path class="average" vector-effect="non-scaling-stroke" d=${path(average.map(([day, value]) => [x2(day), value === void 0 ? void 0 : y3(value)]))}></path>
-        <path class="measured" vector-effect="non-scaling-stroke" d=${path(measured.map(([day, value]) => [x2(day), y3(value)]))}></path>
-        <line class="today" vector-effect="non-scaling-stroke" x1=${x2(today2)} x2=${x2(today2)} y1="0" y2=${height}></line>
-    </svg>`;
+  const s4 = scale([0, ...bars.map(([, value]) => value)], height);
+  const lines = scaleLines(s4, height);
+  const bar = Math.max(width / frame.days * 0.8, 0.8);
+  const plot = drawing(
+    size,
+    w`${lines.values.map(
+      (value) => w`<line class=${value === 0 ? "zero" : "grid"} x1="0" x2=${width} y1=${s4.y(value)} y2=${s4.y(value)}></line>`
+    )}
+            ${bars.map(
+      ([day, value]) => w`<rect class=${value > 0 ? "bar-above" : "bar-below"} x=${xOf(frame, day) - bar / 2} width=${bar} y=${Math.min(s4.y(value), s4.y(0))} height=${Math.abs(s4.y(value) - s4.y(0))}></rect>`
+    )}`,
+    plates(
+      lines.values.map((value) => ({ y: s4.y(value), content: number(value, lines.decimals, true) })),
+      height
+    )
+  );
+  return { frame, plot };
 }
 function winterSpan(winter) {
   return [`${winter}-11-01`, `${winter + 1}-05-15`];
 }
-var WINTER_LEFT = 44;
-var ICE_MAX = 35;
-function winterChart(data, today2, winter, width, height, f3) {
-  const [from, to] = winterSpan(winter);
-  const left = WINTER_LEFT;
-  const days = daysBetween(from, to);
-  const top = Math.max(ICE_MAX, ...data.measurements.map((m2) => m2.bearing ?? 0)) + 2;
-  const frame = { from, days, left, right: width - 4 };
-  const x2 = (day) => xOf(frame, day);
-  const y3 = (value) => TOP + (1 - value / top) * (height - TOP - BOTTOM);
-  let average = "";
-  for (let day = from; day <= to; day = addDays(day, 1)) {
-    const value = averageOn(data.average, day);
-    if (value !== void 0) {
-      average += `${average ? "L" : "M"}${x2(day).toFixed(1)},${y3(value).toFixed(1)}`;
+var ICE_TOP = 35;
+function winterChart(input, size, number) {
+  const { width, height } = size;
+  const [from, to] = winterSpan(input.winter);
+  const frame = { from, days: daysBetween(from, to), width };
+  const inside = (day) => day !== void 0 && day >= from && day <= to;
+  const measured = input.measured.filter(({ day }) => inside(day));
+  const ghost = input.ghost.filter(({ day }) => inside(day));
+  const given = input.limits;
+  const limits = given ? ["walking", "snowmobile", "car"].map((limit) => ({ limit, value: given[limit] })) : [];
+  const values = [...limits, ...measured, ...ghost].map(({ value }) => value);
+  const s4 = scale([0, ICE_TOP, ...values, ...input.average.map(([, value]) => value)], height);
+  const line = (points) => path(points.map(({ day, value }) => [xOf(frame, day), s4.y(value)]));
+  const plot = drawing(
+    size,
+    w`${limits.map(
+      ({ limit, value }) => w`<line class="limit" style="stroke: ${CLASS_COLORS[limit]}" x1="0" x2=${width} y1=${s4.y(value)} y2=${s4.y(value)}></line>`
+    )}
+            ${input.events.map(({ kind, day }) => inside(day) ? vertical(kind, xOf(frame, day), height) : A)}
+            <path class="average" d=${path(input.average.map(([day, value]) => [xOf(frame, day), s4.y(value)]))}></path>
+            <path class="ghost" d=${line(ghost)}></path>
+            <path class="measured" d=${line(measured)}></path>
+            ${measured.map(
+      ({ day, value, color }) => w`<circle class="point" cx=${xOf(frame, day)} cy=${s4.y(value)} r="4" style="fill: ${color}"></circle>`
+    )}
+            ${inside(input.today) ? vertical("today", xOf(frame, input.today), height) : A}`,
+    plates(
+      limits.map(({ limit, value }) => ({
+        y: s4.y(value),
+        content: b2`<ha-icon .icon=${CLASS_ICONS[limit]} style="color: ${CLASS_COLORS[limit]}"></ha-icon>${number(value, 0)}`
+      })),
+      height
+    )
+  );
+  return { frame, plot };
+}
+function axis(frame, today2, texts) {
+  const fits = (x2) => x2 >= LABEL_SIDE && x2 <= frame.width - LABEL_SIDE;
+  const step = [1, 2, 3].find((months) => months * 30 * frame.width / frame.days >= LABEL_GAP) ?? 6;
+  const marks = [];
+  for (let offset = 0; offset <= frame.days; offset++) {
+    const day = addDays(frame.from, offset);
+    if (day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0 && fits(xOf(frame, day))) {
+      marks.push({ x: xOf(frame, day), text: texts.day(day) });
     }
   }
-  const measured = winterBearings(data, winter).filter(([day]) => day <= today2);
-  const ghost = [...lastWinter(data, winter, today2)].map(([day, m2]) => [day, m2.bearing]);
-  const limits = ["walking", "snowmobile", "car"].map((limit) => ({ limit, y: y3(data.limits[limit]) }));
-  const line = (day, kind, label = "") => day && day >= from && day <= to ? w`<line class=${kind} x1=${x2(day)} x2=${x2(day)} y1=${TOP} y2=${height - BOTTOM}></line>
-                ${label ? w`<text class=${`${kind}-label`} x=${x2(day) + 3} y=${TOP + 9}>${label}</text>` : A}` : A;
-  const freeze = data.events.freeze_up;
-  const breakUp = data.events.break_up;
-  const chart = w`<svg class="chart" width=${width} height=${height} role="img">
-        ${limits.map(
-    (mark) => w`<line class="limit" style=${`stroke: ${CLASS_COLORS[mark.limit]}`} x1=${left} x2=${width - 4} y1=${mark.y} y2=${mark.y}></line>
-                <text x=${left - 4} y=${mark.y + 4} text-anchor="end">${data.limits[mark.limit]}</text>`
-  )}
-        ${monthStarts(from, to).map((day) => w`<text x=${x2(day)} y=${height - 4} text-anchor="middle">${f3.day(day)}</text>`)}
-        ${average ? w`<path class="average-area" d=${`${average}L${x2(to)},${y3(0)}L${x2(from)},${y3(0)}Z`}></path><path class="average" d=${average}></path>` : A}
-        ${ghost.length ? w`<path class="ghost" d=${path(ghost.map(([day, value]) => [x2(day), y3(value)]))}></path>` : A}
-        ${measured.length ? w`<path class="measured" d=${path(measured.map(([day, value]) => [x2(day), y3(value)]))}></path>` : A}
-        ${measured.map(
-    ([day, value]) => w`<circle class="point" cx=${x2(day)} cy=${y3(value)} r="3.5" style=${`fill: ${CLASS_COLORS[bearingClass(value, data.limits)]}`}></circle>`
-  )}
-        ${freeze ? line(averageDay(freeze, winter), "freeze-average", f3.text("card.average_short")) : A}
-        ${breakUp ? line(averageDay(breakUp, winter), "thaw-average", f3.text("card.average_short")) : A}
-        ${line(eventIn(freeze, winter), "freeze")}
-        ${line(eventIn(breakUp, winter), "thaw")}
-        ${today2 >= from && today2 <= to ? todayLine(x2(today2), height, f3.text("card.today")) : A}
-    </svg>`;
-  return { chart, frame, limits };
-}
-var GAUGE_MAX = 35;
-function gauge(now, data, average, width, f3) {
-  const max = Math.max(GAUGE_MAX, now.bearing + 3);
-  const x2 = (value) => Math.min(value, max) / max * width;
-  const bar = 14;
-  const zones = [
-    [0, data.limits.walking, "does_not_bear"],
-    [data.limits.walking, data.limits.snowmobile, "walking"],
-    [data.limits.snowmobile, data.limits.car, "snowmobile"],
-    [data.limits.car, max, "car"]
-  ];
-  const color = now.old ? "var(--syke-old-color, var(--warning-color, #ff9800))" : CLASS_COLORS[now.bearingClass];
-  return w`<svg class="gauge" width=${width} height="46" role="img">
-        ${zones.map(([a3, b3, kind]) => w`<rect class="zone" x=${x2(a3)} y=${bar} width=${Math.max(x2(b3) - x2(a3) - 1, 0)} height="12" rx="2" style=${`fill: ${CLASS_COLORS[kind]}`}></rect>`)}
-        ${[data.limits.walking, data.limits.snowmobile, data.limits.car].map((v2) => w`<text x=${x2(v2)} y=${bar + 26} text-anchor="middle">${v2}</text>`)}
-        <text x="0" y=${bar + 26}>0</text><text x=${width} y=${bar + 26} text-anchor="end">cm</text>
-        ${average !== void 0 && average >= 0.5 ? w`<line class="gauge-average" x1=${x2(average)} x2=${x2(average)} y1=${bar - 4} y2=${bar + 16}></line>
-                    <text class="gauge-average-label" x=${x2(average)} y=${bar - 6} text-anchor="middle">${f3.text("card.average_short")} ${f3.number(average, 0)}</text>` : A}
-        <rect x="0" y=${bar} width=${Math.max(x2(now.bearing), 3)} height="12" rx="2" style=${`fill: ${color}`}></rect>
-        <text class="gauge-value" x=${Math.max(x2(now.bearing), 3) + 4} y=${bar + 10}>${f3.number(now.bearing, 0)}</text>
-    </svg>`;
+  const now = xOf(frame, today2);
+  if (fits(now) && marks.every(({ x: x2 }) => Math.abs(x2 - now) >= LABEL_GAP)) {
+    marks.push({ x: now, text: texts.today, now: true });
+  }
+  return marks.map(({ x: x2, text, now: isNow }) => b2`<span class=${isNow ? "now" : ""} style="left: ${x2.toFixed(1)}px">${text}</span>`);
 }
 
 // src/const.ts
-var CARD_VERSION = "1.1.1";
+var CARD_VERSION = "2.0.0";
+
+// src/editor-parts.ts
+function helperOf(text, name) {
+  const key = `editor.${name}_helper`;
+  const helper = text(key);
+  return helper === key ? void 0 : helper;
+}
+function dropdown(name, values, text) {
+  return {
+    name,
+    required: true,
+    selector: { select: { mode: "dropdown", options: values.map((value) => ({ value, label: text(`editor.${name}_${value}`) })) } }
+  };
+}
+function layoutField(layouts, text) {
+  return dropdown("layout", layouts, text);
+}
+function interactionsSection() {
+  return {
+    type: "expandable",
+    name: "interactions",
+    flatten: true,
+    schema: [
+      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
+      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
+      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
+    ]
+  };
+}
+var TYPING_MS = 350;
+function typedOnly(after, before, texts) {
+  const a3 = after ?? {};
+  const b3 = before ?? {};
+  const changed = [.../* @__PURE__ */ new Set([...Object.keys(a3), ...Object.keys(b3)])].filter((key) => JSON.stringify(a3[key]) !== JSON.stringify(b3[key]));
+  return changed.length > 0 && changed.every((key) => texts.includes(key));
+}
+var Typing = class {
+  constructor(host, send) {
+    this.send = send;
+    host.addEventListener("focusout", () => {
+      if (this.pending !== void 0) this.now();
+    });
+  }
+  /** A change made: a typed one waits, any other goes now. */
+  changed(typed) {
+    window.clearTimeout(this.pending);
+    if (typed) this.pending = window.setTimeout(() => this.now(), TYPING_MS);
+    else this.now();
+  }
+  now() {
+    window.clearTimeout(this.pending);
+    this.pending = void 0;
+    this.send();
+  }
+};
 
 // src/localize/languages/en.json
 var en_default = {
@@ -931,79 +1073,98 @@ var en_default = {
   },
   card: {
     today: "today",
-    average_short: "avg.",
+    close: "Close",
     measured: "measured {day}",
     legend_measured: "Measured",
     legend_average: "Avg. {years}",
     legend_average_plain: "Avg.",
-    difference_axis: "Difference from the average, {unit}, 90 days",
-    later: "Avg. {value} in {days} days",
+    last_winter: "Last winter",
+    difference_legend: "Difference from the average, {unit}",
     at_average: "at the average",
     above: "{value} above avg.",
-    below: "{value} below avg.",
-    change: "Avg. {value} in {days} days"
+    below: "{value} below avg."
+  },
+  tile: {
+    average: "Average",
+    week: "Past week",
+    year_ago: "A year ago",
+    previous: "Previous",
+    peak: "Peak {day}",
+    peak_long: "Peak of the average year {day}"
   },
   ice: {
     title: "Ice",
-    winter: "Ice \xB7 winter {winter}",
     dates_only: "Freeze-up and break-up",
     no_ice: "No ice",
-    last: "Ice last measured {day}",
-    never: "No ice measurements",
+    never: "no ice measurements",
     class: {
       does_not_bear: "Doesn't bear",
-      walking: "Bears a person walking",
+      walking: "Bears a person",
       snowmobile: "Bears a snowmobile",
       car: "Bears a car"
     },
-    bearing: "{value} cm of bearing ice",
-    weak: "Weak ice, too weak to measure",
-    weak_short: "weak ice",
+    class_old: {
+      does_not_bear: "Didn't bear",
+      walking: "Bore a person",
+      snowmobile: "Bore a snowmobile",
+      car: "Bore a car"
+    },
+    weak: "Weak ice",
+    weak_old: "Was weak ice",
+    may_have_weakened: "Measured {age}, may have weakened",
     days_ago: "{days} days ago",
-    measured_today: "today",
-    total: "ice {value} cm",
-    snow_on_ice: "Snow {value} cm",
-    snow_ice: "Snow ice {value}",
-    clear_ice: "Clear ice {value}",
-    total_long: "Ice in all {value} cm",
-    old: "The measurement is over {days} days old. The ice may have weakened since.",
-    legend_bearing: "Bearing",
-    legend_thawed: "Thawed",
-    froze: "Froze",
-    freezes: "Freezes",
-    thawed: "Ice went",
-    thaws: "Ice goes",
-    last_winter: "Last winter",
-    on_average_day: "on average {day}, {when}",
+    days_ago_one: "{days} day ago",
     in_days: "in {days} days",
-    later_than_average: "{days} days later than on average",
-    earlier_than_average: "{days} days earlier than on average",
+    in_days_one: "in {days} day",
+    snow: "Snow",
+    snow_ice: "Snow ice",
+    clear_ice: "Clear ice",
+    legend_bearing: "Bearing",
+    froze: "Froze",
+    froze_average: "Freezes avg.",
+    thawed: "Ice went",
+    thawed_average: "Ice goes avg.",
+    on_time: "at the average time",
     late: "{days} days late",
+    late_one: "{days} day late",
     early: "{days} days early",
-    last_winter_froze: "froze {day}",
-    last_winter_thawed: "ice went {day}",
+    early_one: "{days} day early",
+    last_time: "last {day}",
     freezes_short: "freezes avg. {day}"
   },
   error: {
     invalid_configuration: "Choose a sensor of SYKE hydrology",
-    invalid_chart: "The chart is average or difference",
-    invalid_height: "The height mode is auto, fixed or max, and the heights are in pixels",
-    invalid_row_step: "The row step is full or half",
+    removed_options: "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
+    invalid_layout: "layout is either full or line",
+    invalid_chart: "chart is either average or difference",
+    invalid_chart_rows: "chart_rows is a whole number from 2 to 8",
+    invalid_height: "height is the card's height in pixels, a number above zero",
     entity_not_found: "Sensor {entity} was not found",
     not_supported: "The card doesn't draw {entity}",
     fetch_failed: "Couldn't get the data. Trying again in a minute."
   },
   editor: {
+    layout: "Layout",
+    layout_full: "Full",
+    layout_line: "Line",
+    layout_helper: "The line shows the reading, and a tap on it opens the whole card",
+    title: "Title",
+    title_helper: "Left empty, the title shown is the measurement's name, or for the ice what it bears. If a space is set as its content, the title is hidden.",
+    icon: "Icon",
     entity: "Sensor",
     entity_helper: "A measurement's sensor or its average, or any of the station's ice sensors",
     chart: "Chart",
-    chart_helper: "Not used for the ice, which is always drawn as the winter",
     chart_average: "Against the average year",
     chart_difference: "Difference from the average",
-    row_step: "Height rounding",
-    row_step_helper: "On automatic rows the card rounds its height to whole or half rows",
-    row_step_full: "Whole rows",
-    row_step_half: "Half rows"
+    chart_rows: "Height of the chart, in rows",
+    chart_rows_helper: "Rows mean the rows of a sections view",
+    show_tiles: "Show the figures to compare with",
+    show_layers: "Show the ice's layers",
+    show_season: "Show the freeze-up and the break-up",
+    interactions: "Interactions",
+    tap_action: "Tap",
+    hold_action: "Hold",
+    double_tap_action: "Double tap"
   },
   tooltip: {
     chart: "Chart. The arrow keys move the day, Escape closes.",
@@ -1011,7 +1172,6 @@ var en_default = {
     average: "Average {value}",
     difference: "Difference from the average {value}",
     bearing: "Bearing thickness {value} cm",
-    average_bearing: "Average {value} cm",
     last_winter: "Last winter {day}"
   }
 };
@@ -1024,79 +1184,98 @@ var fi_default = {
   },
   card: {
     today: "t\xE4n\xE4\xE4n",
-    average_short: "ka.",
+    close: "Sulje",
     measured: "mitattu {day}",
     legend_measured: "Mitattu",
     legend_average: "Ka. {years}",
     legend_average_plain: "Ka.",
-    difference_axis: "Ero keskiarvoon, {unit}, 90 vrk",
-    later: "Ka. {value} {days} vrk:n p\xE4\xE4st\xE4",
+    last_winter: "Viime talvi",
+    difference_legend: "Ero keskiarvoon, {unit}",
     at_average: "keskiarvossa",
     above: "{value} yli ka.",
-    below: "{value} alle ka.",
-    change: "Ka. {value} {days} vrk:ssa"
+    below: "{value} alle ka."
+  },
+  tile: {
+    average: "Keskiarvo",
+    week: "Muutos 7 vrk",
+    year_ago: "Vuosi sitten",
+    previous: "Ed. mittaus",
+    peak: "Huippu {day}",
+    peak_long: "Keskim\xE4\xE4r\xE4isen vuoden huippu {day}"
   },
   ice: {
     title: "J\xE4\xE4",
-    winter: "J\xE4\xE4 \xB7 talvi {winter}",
     dates_only: "J\xE4\xE4tyminen ja j\xE4\xE4nl\xE4ht\xF6",
     no_ice: "Ei j\xE4\xE4t\xE4",
-    last: "J\xE4\xE4 mitattiin viimeksi {day}",
-    never: "Ei j\xE4\xE4mittauksia",
+    never: "ei j\xE4\xE4mittauksia",
     class: {
       does_not_bear: "Ei kanna",
       walking: "Kantaa jalankulkijan",
       snowmobile: "Kantaa moottorikelkan",
       car: "Kantaa auton"
     },
-    bearing: "{value} cm kantavaa j\xE4\xE4t\xE4",
-    weak: "Heikkoa j\xE4\xE4t\xE4, liian heikkoa mitattavaksi",
-    weak_short: "heikkoa j\xE4\xE4t\xE4",
+    class_old: {
+      does_not_bear: "Ei kantanut",
+      walking: "Kantoi jalankulkijan",
+      snowmobile: "Kantoi moottorikelkan",
+      car: "Kantoi auton"
+    },
+    weak: "Heikkoa j\xE4\xE4t\xE4",
+    weak_old: "Oli heikkoa j\xE4\xE4t\xE4",
+    may_have_weakened: "Mitattu {age}, voi olla heikentynyt",
     days_ago: "{days} vrk sitten",
-    measured_today: "t\xE4n\xE4\xE4n",
-    total: "j\xE4\xE4 {value} cm",
-    snow_on_ice: "Lunta {value} cm",
-    snow_ice: "Kohvaa {value}",
-    clear_ice: "Ter\xE4sj\xE4\xE4t\xE4 {value}",
-    total_long: "J\xE4\xE4 yht. {value} cm",
-    old: "Mittaus on yli {days} vrk vanha. J\xE4\xE4 on voinut heiket\xE4 sen j\xE4lkeen.",
-    legend_bearing: "Kantavuus",
-    legend_thawed: "Suli",
-    froze: "J\xE4\xE4tyi",
-    freezes: "J\xE4\xE4tyy",
-    thawed: "J\xE4\xE4t l\xE4htiv\xE4t",
-    thaws: "J\xE4\xE4t l\xE4htev\xE4t",
-    last_winter: "Viime talvi",
-    on_average_day: "keskim\xE4\xE4rin {day}, {when}",
+    days_ago_one: "{days} vrk sitten",
     in_days: "{days} vrk p\xE4\xE4st\xE4",
-    later_than_average: "{days} vrk keskim\xE4\xE4r\xE4ist\xE4 my\xF6hemmin",
-    earlier_than_average: "{days} vrk keskim\xE4\xE4r\xE4ist\xE4 aiemmin",
+    in_days_one: "{days} vrk p\xE4\xE4st\xE4",
+    snow: "Lunta",
+    snow_ice: "Kohvaa",
+    clear_ice: "Ter\xE4sj\xE4\xE4t\xE4",
+    legend_bearing: "Kantavuus",
+    froze: "J\xE4\xE4tyi",
+    froze_average: "J\xE4\xE4tyy ka.",
+    thawed: "J\xE4\xE4t l\xE4htiv\xE4t",
+    thawed_average: "J\xE4\xE4t l\xE4htev\xE4t ka.",
+    on_time: "keskim\xE4\xE4r\xE4iseen aikaan",
     late: "{days} vrk my\xF6h\xE4ss\xE4",
+    late_one: "{days} vrk my\xF6h\xE4ss\xE4",
     early: "{days} vrk etuajassa",
-    last_winter_froze: "j\xE4\xE4tyi {day}",
-    last_winter_thawed: "j\xE4\xE4t l\xE4htiv\xE4t {day}",
+    early_one: "{days} vrk etuajassa",
+    last_time: "viimeksi {day}",
     freezes_short: "j\xE4\xE4tyy ka. {day}"
   },
   error: {
     invalid_configuration: "Valitse SYKE-hydrologian anturi",
-    invalid_chart: "Kaavio on average tai difference",
-    invalid_height: "Korkeus on auto, fixed tai max, ja korkeudet pikselein\xE4",
-    invalid_row_step: "Rivien py\xF6ristys on full tai half",
+    removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
+    invalid_layout: "layout on joko full tai line",
+    invalid_chart: "chart on joko average tai difference",
+    invalid_chart_rows: "chart_rows on kokonaisluku v\xE4lilt\xE4 2\u20138",
+    invalid_height: "height on kortin korkeus pikselein\xE4, nollaa suurempi luku",
     entity_not_found: "Anturia {entity} ei l\xF6ydy",
     not_supported: "Kortti ei piirr\xE4 anturia {entity}",
     fetch_failed: "Tietoja ei saatu. Yritet\xE4\xE4n uudelleen minuutin p\xE4\xE4st\xE4."
   },
   editor: {
+    layout: "Asettelu",
+    layout_full: "T\xE4ysi",
+    layout_line: "Rivi",
+    layout_helper: "Rivi n\xE4ytt\xE4\xE4 lukeman, ja sen napautus avaa koko kortin",
+    title: "Otsikko",
+    title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n mittauksen nimi, tai j\xE4\xE4n kohdalla sen kantavuus. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
+    icon: "Kuvake",
     entity: "Anturi",
     entity_helper: "Mittauksen anturi tai sen keskiarvo, tai jokin aseman j\xE4\xE4antureista",
     chart: "Kaavio",
-    chart_helper: "J\xE4\xE4t\xE4 ei piirret\xE4 n\xE4in, se on aina talven k\xE4yr\xE4",
     chart_average: "Keskiarvok\xE4yr\xE4",
     chart_difference: "Ero keskiarvoon",
-    row_step: "Korkeuden py\xF6ristys",
-    row_step_helper: "Automaattisilla riveill\xE4 kortti py\xF6rist\xE4\xE4 korkeutensa kokonaisiin tai puoliin riveihin",
-    row_step_full: "Kokonaiset rivit",
-    row_step_half: "Puolikkaat rivit"
+    chart_rows: "Kaavion korkeus rivein\xE4",
+    chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
+    show_tiles: "N\xE4yt\xE4 vertailuluvut",
+    show_layers: "N\xE4yt\xE4 j\xE4\xE4n kerrokset",
+    show_season: "N\xE4yt\xE4 j\xE4\xE4tyminen ja j\xE4\xE4nl\xE4ht\xF6",
+    interactions: "Toiminnot",
+    tap_action: "Napautus",
+    hold_action: "Pitk\xE4 painallus",
+    double_tap_action: "Kaksoisnapautus"
   },
   tooltip: {
     chart: "Kaavio. Nuolin\xE4pp\xE4imet siirt\xE4v\xE4t p\xE4iv\xE4\xE4, Esc sulkee.",
@@ -1104,7 +1283,6 @@ var fi_default = {
     average: "Keskiarvo {value}",
     difference: "Ero keskiarvoon {value}",
     bearing: "Kantava paksuus {value} cm",
-    average_bearing: "Keskiarvo {value} cm",
     last_winter: "Viime talvi {day}"
   }
 };
@@ -1115,14 +1293,13 @@ var LANGUAGES = Object.fromEntries(
   Object.entries(FILES).map(([path2, table]) => [path2.replace(/^.*\/|\.json$/g, "").toLowerCase(), table])
 );
 var LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
-function translate(language, key) {
-  for (const code of languageCodes(language)) {
-    const text = read(LANGUAGES[code], key);
-    if (text !== void 0) {
-      return text;
-    }
+function translate(language, key, replacements = {}) {
+  const own = languageCodes(language).map((code) => read(LANGUAGES[code], key)).find((text2) => text2 !== void 0);
+  let text = own ?? read(LANGUAGES.en, key) ?? key;
+  for (const [name, value] of Object.entries(replacements)) {
+    text = text.replace(`{${name}}`, value);
   }
-  return read(LANGUAGES.en, key) ?? key;
+  return text;
 }
 function languageCodes(language) {
   const tag = (language ?? "en").trim().toLowerCase().replace(/_/g, "-");
@@ -1143,204 +1320,12 @@ function browserLanguage() {
   return document.documentElement.lang || navigator.language || "en";
 }
 
-// src/height.ts
-var HEIGHT_MODES = ["auto", "fixed", "max"];
-var pixels = (value) => value == null || typeof value === "number" && Number.isFinite(value) && value > 0;
-function validHeight(config) {
-  return (config.height_mode == null || HEIGHT_MODES.includes(config.height_mode)) && pixels(config.height) && pixels(config.max_height);
+// src/format.ts
+function languageOf(hass) {
+  return hass?.locale?.language ?? hass?.language ?? browserLanguage();
 }
-function heightMode(config) {
-  return config.height_mode ?? (config.height ? "fixed" : config.max_height ? "max" : "auto");
-}
-var ROW_HEIGHT = 56;
-var ROW_GAP = 8;
-function heightStyle(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout === "grid" && typeof rows === "number") {
-    return "height: 100%";
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return `height: ${Math.max(config.height, minimum)}px`;
-  }
-  return mode === "max" && config.max_height ? `max-height: ${Math.max(config.max_height, minimum)}px` : "";
-}
-function gridMinRows(minimum) {
-  return Math.max(1, Math.ceil((minimum + ROW_GAP) / (ROW_HEIGHT + ROW_GAP)));
-}
-function heightCardSize(config, content, minimum = 0) {
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return Math.max(1, Math.round(Math.max(config.height, minimum) / 50));
-  }
-  return mode === "max" && config.max_height ? Math.max(1, Math.min(content, Math.round(Math.max(config.max_height, minimum) / 50))) : content;
-}
-
-// src/rows.ts
-var ROW_STEPS = ["full", "half"];
-var ROW_PX = 64;
-var ROW_GAP_PX = 8;
-function validRowStep(config) {
-  return config.row_step === void 0 || config.row_step === null || ROW_STEPS.includes(config.row_step);
-}
-var step = (config) => config.row_step === "half" ? ROW_PX / 2 : ROW_PX;
-var SLACK_PX = 0.01;
-function drawnScale(card) {
-  const layout = Number.parseFloat(getComputedStyle(card).width) || 0;
-  const drawn = card.getBoundingClientRect().width;
-  return layout > 0 && drawn > 0 ? drawn / layout : 1;
-}
-function filledHeight(content, config, limit = Infinity) {
-  return Math.min(Math.max(1, Math.ceil((content - SLACK_PX + ROW_GAP_PX) / step(config))) * step(config) - ROW_GAP_PX, limit);
-}
-function spareRoom(filled, content) {
-  return Math.max(0, Math.floor(filled - content + SLACK_PX));
-}
-function fillLimit(config, layout, minimum = 0) {
-  const rows = config.grid_options ? config.grid_options.rows : config.layout_options?.grid_rows;
-  if (layout !== "grid" || typeof rows === "number") {
-    return 0;
-  }
-  const mode = heightMode(config);
-  if (mode === "fixed" && config.height) {
-    return 0;
-  }
-  if (mode !== "max" || !config.max_height) {
-    return Infinity;
-  }
-  const down = Math.floor((config.max_height + ROW_GAP_PX) / step(config)) * step(config) - ROW_GAP_PX;
-  return Math.max(down, filledHeight(minimum, config));
-}
-function filledStyle(config, layout, minimum, filled) {
-  const limit = fillLimit(config, layout, minimum);
-  if (!limit) {
-    return heightStyle(config, layout, minimum);
-  }
-  return [limit < Infinity && `max-height: ${limit}px`, filled && `min-height: ${filled}px`].filter(Boolean).join("; ");
-}
-function rowStepSchema(config, text) {
-  if (heightMode(config) === "fixed" && config.height) {
-    return [];
-  }
-  return [
-    {
-      name: "row_step",
-      selector: {
-        select: { mode: "dropdown", options: ROW_STEPS.map((value) => ({ value, label: text(`editor.row_step_${value}`) })) }
-      }
-    }
-  ];
-}
-function rowStepData(config) {
-  return { ...config, row_step: config.row_step ?? "full" };
-}
-function tidyRowStep(config) {
-  const tidied = { ...config };
-  if (tidied.row_step !== "half" || heightMode(tidied) === "fixed" && tidied.height) {
-    delete tidied.row_step;
-  }
-  return tidied;
-}
-
-// src/editor.ts
-var FIRST = ["water_level", "discharge", "surface_temperature", "ice_bearing_class"];
-function cardEntities(hass) {
-  const ours = Object.values(hass.entities ?? {}).filter(
-    (entry) => entry?.platform === "syke_hydrology" && entry.entity_id.startsWith("sensor.") && hass.states[entry.entity_id]
-  );
-  const rank = (key) => {
-    const index = FIRST.indexOf(key ?? "");
-    return index === -1 ? FIRST.length : index;
-  };
-  return ours.filter((entry) => !entry?.translation_key?.endsWith("_average")).sort((a3, b3) => rank(a3?.translation_key) - rank(b3?.translation_key)).map((entry) => entry?.entity_id ?? "");
-}
-function schema(config, text) {
-  return [
-    { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
-    {
-      name: "chart",
-      selector: {
-        select: {
-          mode: "dropdown",
-          options: ["average", "difference"].map((value) => ({ value, label: text(`editor.chart_${value}`) }))
-        }
-      }
-    },
-    ...rowStepSchema(config, text)
-  ];
-}
-var SykeHydrologyCardEditor = class extends i4 {
-  constructor() {
-    super(...arguments);
-    this.config = { type: "custom:syke-hydrology-card", entity: "" };
-  }
-  setConfig(config) {
-    this.config = { ...config };
-  }
-  render() {
-    if (!this.hass) {
-      return A;
-    }
-    return b2`
-            <ha-form
-                .hass=${this.hass}
-                .data=${{ chart: "average", ...rowStepData(this.config) }}
-                .schema=${schema(this.config, (key) => this.text(key))}
-                .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
-  }
-  valueChanged(event) {
-    const config = tidyRowStep(event.detail.value);
-    if (config.chart === "average" || config.chart == null) {
-      delete config.chart;
-    }
-    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
-  }
-  text(key) {
-    return translate(this.language(), key);
-  }
-  helper(name) {
-    const key = `editor.${name}_helper`;
-    const helper = translate(this.language(), key);
-    return helper === key ? void 0 : helper;
-  }
-  language() {
-    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-  }
-};
-__decorateClass([
-  n4({ attribute: false })
-], SykeHydrologyCardEditor.prototype, "hass", 2);
-__decorateClass([
-  r5()
-], SykeHydrologyCardEditor.prototype, "config", 2);
-if (!customElements.get("syke-hydrology-card-editor")) {
-  customElements.define("syke-hydrology-card-editor", SykeHydrologyCardEditor);
-}
-
-// src/syke-hydrology-card.ts
-var MEASUREMENT_CHART = 150;
-var DIFFERENCE_CHART = 110;
-var ICE_CHART = 135;
-var MIN_CHART = 90;
-var CHART_GAP_PX = 20;
-var SPARK_CHART = 56;
-var MIN_HEIGHT = 56;
-var ICON_ROOM = 13;
-var RETRY = 6e4;
-var CHARTS = ["average", "difference"];
-var CLASS_ICONS = {
-  does_not_bear: "mdi:water-alert",
-  walking: "mdi:walk",
-  snowmobile: "mdi:snowmobile",
-  car: "mdi:car"
-};
-var OLD_COLOR = "var(--syke-old)";
-function numberLocale(hass, language) {
-  switch (hass?.locale?.number_format) {
+function numberLocale(format, language) {
+  switch (format) {
     case "comma_decimal":
       return ["en-US", "en"];
     case "decimal_comma":
@@ -1357,17 +1342,1083 @@ function numberLocale(hass, language) {
       return language;
   }
 }
+var made = /* @__PURE__ */ new Map();
+function once(key, make) {
+  const known = made.get(key) ?? make();
+  made.set(key, known);
+  return known;
+}
+function formatNumber(hass, value, digits, signed = false) {
+  const language = languageOf(hass);
+  const format = hass?.locale?.number_format;
+  return once(
+    `${language}|${format}|${digits}|${signed}`,
+    () => new Intl.NumberFormat(numberLocale(format, language), {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+      useGrouping: format === "none" ? false : void 0,
+      signDisplay: signed ? "exceptZero" : "auto"
+    })
+  ).format(value);
+}
+function formatDate(hass, day, kind, options) {
+  const language = languageOf(hass);
+  return once(`${language}|${kind}`, () => new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" })).format(
+    Date.parse(`${day}T12:00:00Z`)
+  );
+}
+function formatDay(hass, day) {
+  return formatDate(hass, day, "day", { day: "numeric", month: "numeric" });
+}
+function formatFullDay(hass, day) {
+  return formatDate(hass, day, "full", { day: "numeric", month: "numeric", year: "numeric" });
+}
+
+// src/sensors.ts
+var PLATFORM = "syke_hydrology";
+var ICE_KEYS = [
+  "ice_thickness",
+  "clear_ice_thickness",
+  "snow_ice_thickness",
+  "snow_on_ice",
+  "ice_bearing",
+  "ice_bearing_class",
+  "ice_measured",
+  "ice_measurement_old",
+  "freeze_up",
+  "permanent_ice",
+  "open_water_clear",
+  "break_up"
+];
+var FIRST = ["water_level", "discharge", "surface_temperature", "ice_bearing_class"];
+function cardEntities(hass) {
+  const ours = Object.values(hass.entities ?? {}).filter(
+    (entry) => entry?.platform === PLATFORM && entry.entity_id.startsWith("sensor.") && hass.states[entry.entity_id]
+  );
+  const rank = (key) => {
+    const index = FIRST.indexOf(key ?? "");
+    return index === -1 ? FIRST.length : index;
+  };
+  return ours.filter((entry) => !entry?.translation_key?.endsWith("_average")).sort((a3, b3) => rank(a3?.translation_key) - rank(b3?.translation_key)).map((entry) => entry?.entity_id ?? "");
+}
+function measurementOf(hass, entity) {
+  return hass?.entities?.[entity ?? ""]?.translation_key?.replace(/_average$/, "");
+}
+function isIce(hass, entity) {
+  return ICE_KEYS.includes(measurementOf(hass, entity) ?? "");
+}
+function stationEntities(hass, entity) {
+  const device = hass?.entities?.[entity]?.device_id;
+  const others = device ? Object.values(hass?.entities ?? {}).flatMap(
+    (entry) => entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : []
+  ) : [];
+  return [entity, ...others];
+}
+function stationSensor(hass, entity, key) {
+  return stationEntities(hass, entity).find((id) => hass?.entities?.[id]?.translation_key === key);
+}
+function partsOf(hass, config) {
+  const entity = config.entity ?? "";
+  if (!isIce(hass, entity)) {
+    return { tiles: config.show_tiles !== false, layers: false, season: false };
+  }
+  return {
+    tiles: false,
+    layers: config.show_layers !== false && stationSensor(hass, entity, "ice_bearing_class") !== void 0,
+    season: config.show_season !== false && ["freeze_up", "break_up"].some((key) => stationSensor(hass, entity, key) !== void 0)
+  };
+}
+
+// src/types.ts
+var LAYOUTS = ["full", "line"];
+var CHARTS = ["average", "difference"];
+var CHART_ROWS = { least: 2, most: 8, preferred: 3 };
+
+// src/editor.ts
+var DEFAULTS = {
+  layout: "full",
+  chart: "average",
+  chart_rows: CHART_ROWS.preferred,
+  show_tiles: true,
+  show_layers: true,
+  show_season: true
+};
+var SykeHydrologyCardEditor = class extends i4 {
+  constructor() {
+    super(...arguments);
+    this.config = { type: "custom:syke-hydrology-card", entity: "" };
+    this.typing = new Typing(this, () => this.send());
+  }
+  setConfig(config) {
+    this.config = { ...config };
+  }
+  render() {
+    if (!this.hass) {
+      return A;
+    }
+    return b2`<ha-form
+            .hass=${this.hass}
+            .data=${{ ...DEFAULTS, ...this.config }}
+            .schema=${this.schema(this.hass)}
+            .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
+            .computeHelper=${(entry) => helperOf((key) => this.text(key), entry.name)}
+            @value-changed=${this.valueChanged}
+        ></ha-form>`;
+  }
+  schema(hass) {
+    const text = (key) => this.text(key);
+    const ice = isIce(hass, this.config.entity);
+    const snow = measurementOf(hass, this.config.entity) === SNOW_COURSE;
+    const part = (name) => ({ name, selector: { boolean: {} } });
+    return [
+      layoutField(LAYOUTS, text),
+      { name: "title", selector: { text: {} } },
+      { name: "icon", selector: { icon: {} } },
+      { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
+      // The ice and a snow course are always drawn against the average.
+      ...ice || snow ? [] : [dropdown("chart", CHARTS, text)],
+      { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
+      ...ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")],
+      interactionsSection()
+    ];
+  }
+  valueChanged(event) {
+    event.stopPropagation();
+    const { value } = event.detail;
+    const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
+    const config = Object.fromEntries(order.map((key) => [key, value[key]]));
+    for (const [key, set] of Object.entries(config)) {
+      if (set === void 0 || set === null || set === "" || set === DEFAULTS[key]) {
+        delete config[key];
+      }
+    }
+    const waits = typedOnly(config, this.config, ["title", "chart_rows"]);
+    this.config = config;
+    this.typing.changed(waits);
+  }
+  send() {
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
+  }
+  text(key) {
+    return translate(languageOf(this.hass), key);
+  }
+};
+__decorateClass([
+  n4({ attribute: false })
+], SykeHydrologyCardEditor.prototype, "hass", 2);
+__decorateClass([
+  r5()
+], SykeHydrologyCardEditor.prototype, "config", 2);
+if (!customElements.get("syke-hydrology-card-editor")) {
+  customElements.define("syke-hydrology-card-editor", SykeHydrologyCardEditor);
+}
+
+// src/look.ts
+var lookHeader = /* @__PURE__ */ (() => i`
+    .look-header {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        height: 32px;
+        min-width: 0;
+    }
+
+    .look-title {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: 20px;
+        line-height: 24px;
+        font-weight: 400;
+        color: var(--primary-text-color);
+    }
+
+    /* Flex boxes without a line height: an inline icon's line box sits it below the disc's centre. */
+    .look-disc {
+        flex: none;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        line-height: 0;
+        width: 32px;
+        height: 32px;
+        border-radius: 50%;
+        background: color-mix(in srgb, var(--look-state, var(--secondary-text-color)) 16%, transparent);
+        color: var(--look-state, var(--state-icon-color, var(--secondary-text-color)));
+        --mdc-icon-size: 20px;
+    }
+
+    .look-disc ha-icon {
+        display: flex;
+    }
+
+    /* The title's 24 px line ends 4 px above the row's end, so this line starts 2 px under it. */
+    .look-sub {
+        flex: none;
+        min-width: 0;
+        margin-top: -2px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--secondary-text-color);
+    }
+
+    /* Indented to the title: the disc and the gap. */
+    .look-header:has(.look-disc) + .look-sub {
+        padding-inline-start: 40px;
+    }
+`)();
+var lookLine = /* @__PURE__ */ (() => i`
+    .look-line {
+        display: flex;
+        flex-direction: row;
+        align-items: center;
+        gap: 10px;
+        box-sizing: border-box;
+        height: 56px;
+        padding: 12px;
+    }
+
+    /* A line inside a card of 56 px, rather than the card itself, has what the card's border leaves, or it runs past the
+       card's inside and its content sits below the middle. */
+    .look-line.look-line-inset {
+        height: calc(56px - 2 * var(--ha-card-border-width, 1px));
+    }
+
+    .look-line-main {
+        flex: 0 1 auto;
+        min-width: 0;
+        font-size: 16px;
+        line-height: 24px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* Its basis is 0, so the main text has the first claim on the room. The words and the icons lie in one cell, the
+       hidden one keeping its width, so each can be measured whichever is shown. */
+    .look-line-rest {
+        flex: 1 1 0;
+        min-width: 0;
+        display: grid;
+        justify-items: end;
+        font-size: 13px;
+        line-height: 20px;
+        color: var(--secondary-text-color);
+    }
+
+    .look-rest-long,
+    .look-rest-short {
+        grid-area: 1 / 1;
+        max-width: 100%;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .look-rest-short {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-long,
+    .look-fit-none .look-rest-long {
+        visibility: hidden;
+    }
+
+    .look-fit-icons .look-rest-short {
+        visibility: visible;
+    }
+
+    .look-rest-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 3px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-item ha-icon {
+        display: flex;
+    }
+
+    /* A part that is only an icon, in the words before the rest. */
+    .look-rest-icon {
+        display: inline-flex;
+        vertical-align: -3px;
+        margin-inline-end: 6px;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-rest-short .look-rest-icon {
+        margin-inline-end: 0;
+    }
+
+    /* Hidden but still laid out, out of the flow at the row's end, so measureLine() can read the room it needs. */
+    .look-line-iconic .look-line-label {
+        position: absolute;
+        inset-inline-end: 0;
+        visibility: hidden;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+`)();
+function lineRest(parts, fit) {
+  const icon = (part) => {
+    const title = part.title ?? part.long ?? "";
+    return b2`<ha-icon
+            class="look-rest-icon ${part.tone ?? ""}"
+            icon=${part.icon ?? ""}
+            title=${title}
+            aria-label=${title}
+        ></ha-icon>`;
+  };
+  const worded = parts.filter((part) => part.long);
+  return b2`<span class="look-line-rest">
+        <span class="look-rest-long" aria-hidden=${fit.rest === "words" ? "false" : "true"}
+            >${parts.filter((part) => !part.long && part.icon).map(icon)}${worded.map(
+    (part, index) => b2`${index ? " \xB7 " : ""}<span class=${part.tone ?? ""} title=${part.title ?? A}>${part.long}</span>`
+  )}</span
+        >
+        <span class="look-rest-short" aria-hidden=${fit.rest === "icons" ? "false" : "true"}>
+            ${parts.filter((part) => part.icon && !part.minor).map(
+    (part) => part.long || part.short !== void 0 ? b2`<span
+                              class="look-rest-item ${part.tone ?? ""}"
+                              title=${part.title ?? part.long ?? ""}
+                              aria-label=${part.title ?? part.long ?? ""}
+                              ><ha-icon icon=${part.icon}></ha-icon>${part.short ?? A}</span
+                          >` : icon(part)
+  )}
+        </span>
+    </span>`;
+}
+var SLACK_PX = 0.01;
+var LABEL_ROOM_PX = 24;
+function measureLine(root, drawn) {
+  const cut = (part) => !!part && part.scrollWidth > part.clientWidth + SLACK_PX;
+  const empty = (part) => !part || !part.textContent?.trim() && !part.childElementCount;
+  const main = root.querySelector(".look-line-main");
+  const text = root.querySelector(".look-line-label");
+  let label = true;
+  if (text && main) {
+    if (drawn.label) {
+      label = !cut(main);
+    } else {
+      const free = root.querySelector(".look-line-rest")?.clientWidth ?? 0;
+      label = !cut(main) && free >= text.offsetWidth + LABEL_ROOM_PX;
+    }
+  }
+  const long = root.querySelector(".look-rest-long");
+  const short = root.querySelector(".look-rest-short");
+  const rest = empty(long) || !cut(long) ? "words" : !empty(short) && !cut(short) ? "icons" : "none";
+  return { rest, label };
+}
+var lookPlot = /* @__PURE__ */ (() => i`
+    .look-plot {
+        position: relative;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid var(--plot-border, color-mix(in srgb, var(--secondary-text-color) 22%, transparent));
+        border-radius: var(--plot-radius, 7px);
+        background: var(--plot-ground, color-mix(in srgb, var(--secondary-text-color) 6%, transparent));
+    }
+
+    .look-plate {
+        position: absolute;
+        padding: 0 3px;
+        border-radius: 3px;
+        font-size: 10.5px;
+        line-height: 15px;
+        white-space: nowrap;
+        color: var(--secondary-text-color);
+        background: color-mix(in srgb, var(--card-background-color, #fff) 85%, transparent);
+        pointer-events: none;
+    }
+
+    .look-plate.look-legend {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 0 5px;
+        font-size: 11px;
+        line-height: 18px;
+    }
+
+    .look-axis-in {
+        position: absolute;
+        inset: auto 3px 3px;
+        height: 15px;
+        pointer-events: none;
+    }
+
+    .look-axis-in > .look-plate {
+        bottom: 0;
+        transform: translateX(-50%);
+    }
+
+    .look-axis-in > .look-plate:first-child {
+        transform: none;
+    }
+
+    .look-axis-in > .look-plate:last-child {
+        transform: translateX(-100%);
+    }
+`)();
+var lookTip = /* @__PURE__ */ (() => i`
+    .look-tip {
+        position: absolute;
+        z-index: 2;
+        box-sizing: border-box;
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        white-space: nowrap;
+        pointer-events: none;
+    }
+
+    .look-tip[hidden] {
+        display: none;
+    }
+`)();
+var DIALOG_MIN_PX = 320;
+var DIALOG_EDGE_PX = 8;
+var lookDialog = /* @__PURE__ */ (() => i`
+    .look-dialog {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        flex-direction: column;
+        max-height: min(70vh, 480px);
+        border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
+        border-radius: var(--ha-card-border-radius, 12px);
+        background:
+            linear-gradient(
+                var(--ha-card-background, var(--card-background-color, #fff)),
+                var(--ha-card-background, var(--card-background-color, #fff))
+            ),
+            var(--primary-background-color, #fff);
+        color: var(--primary-text-color);
+        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+        animation: look-dialog-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    .look-dialog[open] {
+        display: flex;
+    }
+
+    .look-dialog::backdrop {
+        background: rgba(0, 0, 0, 0.2);
+    }
+
+    @keyframes look-dialog-in {
+        from {
+            opacity: 0;
+            transform: scale(0.97);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .look-dialog {
+            animation: none;
+        }
+    }
+`)();
+function placeDialog(dialog, line) {
+  const box = line.getBoundingClientRect();
+  const width = Math.min(Math.max(box.width, DIALOG_MIN_PX), window.innerWidth - 2 * DIALOG_EDGE_PX);
+  dialog.style.width = `${width}px`;
+  dialog.style.left = `${Math.min(Math.max(box.left, DIALOG_EDGE_PX), window.innerWidth - width - DIALOG_EDGE_PX)}px`;
+  const height = dialog.offsetHeight;
+  const top = box.top + height <= window.innerHeight - DIALOG_EDGE_PX ? box.top : box.bottom - height;
+  dialog.style.top = `${Math.max(top, DIALOG_EDGE_PX)}px`;
+}
+
+// src/size.ts
+var ROW = 56;
+var ROW_GAP = 8;
+var SIDES = 34;
+var HEADER = 48;
+var CHART_GAP = 10;
+var TILES = 68;
+var LAYERS = 36;
+var SEASON = 56;
+function leastHeight(config, parts) {
+  return SIDES + HEADER + CHART_GAP + (config.chart_rows ?? CHART_ROWS.preferred) * (ROW + ROW_GAP) - ROW_GAP + (parts.tiles ? TILES : 0) + (parts.layers ? LAYERS : 0) + (parts.season ? SEASON : 0);
+}
+function rowsOf(config, parts) {
+  if (config.layout === "line") {
+    return 1;
+  }
+  return Math.ceil((Math.max(config.height ?? 0, leastHeight(config, parts)) + ROW_GAP) / (ROW + ROW_GAP));
+}
+function heightPx(config, parts, inSections) {
+  return config.height && !inSections && config.layout !== "line" ? Math.max(config.height, leastHeight(config, parts)) : rowsOf(config, parts) * (ROW + ROW_GAP) - ROW_GAP;
+}
+function validChartRows(rows) {
+  return rows === void 0 || rows === null || Number.isInteger(rows) && Number(rows) >= CHART_ROWS.least && Number(rows) <= CHART_ROWS.most;
+}
+function validHeight(height) {
+  return height === void 0 || height === null || typeof height === "number" && Number.isFinite(height) && height > 0;
+}
+var REMOVED_OPTIONS = ["height_mode", "max_height", "row_step"];
+function removedOptions(config) {
+  return REMOVED_OPTIONS.filter((name) => name in config);
+}
+
+// src/styles.ts
+var styles = [
+  lookHeader,
+  lookPlot,
+  lookTip,
+  lookLine,
+  lookDialog,
+  i`
+        :host {
+            display: block;
+            --syke-measured: var(--syke-measured-color, var(--orange-color, #ff9800));
+            --syke-average: var(--syke-average-color, var(--info-color, #039be5));
+            --syke-freeze: var(--syke-freeze-color, var(--cyan-color, #00bcd4));
+            --syke-thaw: var(--syke-thaw-color, var(--green-color, #4caf50));
+            --syke-old: var(--syke-old-color, var(--warning-color, #ffa600));
+        }
+
+        ha-card {
+            /* ha-card's own transition covers every property, so a change in the card's height would slide. */
+            transition: none;
+            box-sizing: border-box;
+            overflow: hidden;
+            container: syke / inline-size;
+        }
+
+        /* The parts' heights and gaps are what size.ts adds up. */
+        .card {
+            --pad: 16px;
+            position: relative;
+            box-sizing: border-box;
+            height: 100%;
+            padding: var(--pad);
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* A container query measures the card inside its border, so this is a card under 400 px. */
+        @container syke (max-width: 397px) {
+            .card {
+                --pad: 12px;
+            }
+        }
+        @container syke (max-width: 357px) {
+            .more {
+                display: none;
+            }
+        }
+
+        .card > * {
+            flex: none;
+            min-width: 0;
+        }
+
+        .cut {
+            display: block;
+            min-width: 0;
+            overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        .close {
+            font: inherit;
+            background: none;
+            border: 0;
+            padding: 0;
+            cursor: pointer;
+            flex: none;
+            display: grid;
+            place-items: center;
+            width: 40px;
+            height: 40px;
+            margin: -4px -8px -4px 0;
+            border-radius: 50%;
+            color: var(--secondary-text-color);
+            --mdc-icon-size: 20px;
+            line-height: 0;
+        }
+
+        [role="button"] {
+            cursor: pointer;
+            -webkit-touch-callout: none;
+            user-select: none;
+        }
+
+        .close:focus-visible,
+        [role="button"]:focus-visible,
+        .plot:focus-visible {
+            outline: 2px solid var(--primary-color);
+            outline-offset: 1px;
+        }
+
+        /* ---- The header ---- */
+
+        .look-disc ha-state-icon {
+            display: flex;
+        }
+
+        .reading {
+            flex: none;
+            font-size: 24px;
+            line-height: 30px;
+            border-radius: 8px;
+            white-space: nowrap;
+        }
+        .unit {
+            font-size: 14px;
+            color: var(--secondary-text-color);
+        }
+
+        .card > .look-sub {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            height: 18px;
+        }
+        .told {
+            flex: 1 1 auto;
+            min-width: 0;
+            display: flex;
+            white-space: pre;
+        }
+        /* The part that tells the most is cut only when it has no room even alone. */
+        .told > .cut {
+            white-space: pre;
+            flex: 0 1 auto;
+        }
+        .told > .kept {
+            flex-shrink: 0;
+            max-width: 100%;
+        }
+        .old {
+            color: var(--syke-old);
+        }
+
+        .pill {
+            flex: none;
+            padding: 0 8px;
+            border-radius: 9px;
+            font-size: 12px;
+            line-height: 18px;
+            white-space: nowrap;
+            color: var(--secondary-text-color);
+            background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+        }
+
+        /* ---- The chart ---- */
+
+        .card > .chart {
+            position: relative;
+            flex: 1 1 0;
+            min-height: 0;
+            display: flex;
+            flex-direction: column;
+            margin-top: 10px;
+        }
+        .plot {
+            flex: 1 1 0;
+            min-height: 0;
+            cursor: crosshair;
+            /* A finger drawn sideways moves along the chart, up and down it still scrolls the page. */
+            touch-action: pan-y;
+        }
+        .plot svg {
+            position: absolute;
+            inset: 0;
+            display: block;
+        }
+        .plot .number {
+            left: 3px;
+            display: flex;
+            align-items: center;
+            gap: 2px;
+            font-variant-numeric: tabular-nums;
+            --mdc-icon-size: 12px;
+        }
+        .number ha-icon {
+            display: flex;
+            line-height: 0;
+        }
+        .plot .look-legend {
+            top: 3px;
+            right: 3px;
+        }
+        .look-legend > span {
+            display: flex;
+            align-items: center;
+            gap: 4px;
+        }
+
+        /* A line as the chart draws it, in the legend, the tooltip and beside the ice's dates. */
+        .key {
+            display: inline-block;
+            flex: none;
+            width: 14px;
+            border-top: 2px solid var(--syke-measured);
+        }
+        .key.average {
+            border-top: 2px dashed var(--syke-average);
+        }
+        .key.ghost {
+            border-top: 2px dotted var(--secondary-text-color);
+        }
+        .key.freeze,
+        .key.thaw {
+            width: 0;
+            height: 12px;
+            border-top: 0;
+            border-inline-start: 2px solid var(--syke-freeze);
+        }
+        .key.thaw {
+            border-inline-start-color: var(--syke-thaw);
+        }
+        .key.coming {
+            border-inline-start-style: dashed;
+        }
+
+        .axis {
+            flex: none;
+            position: relative;
+            height: 18px;
+            font-size: 10.5px;
+            line-height: 18px;
+            color: var(--secondary-text-color);
+        }
+        .axis span {
+            position: absolute;
+            transform: translateX(-50%);
+            white-space: nowrap;
+        }
+        .axis .now {
+            color: var(--primary-text-color);
+        }
+
+        .grid {
+            stroke: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+        }
+        .zero {
+            stroke: color-mix(in srgb, var(--secondary-text-color) 45%, transparent);
+        }
+        .future {
+            fill: color-mix(in srgb, var(--syke-average) 7%, transparent);
+        }
+        path.average {
+            fill: none;
+            stroke: var(--syke-average);
+            stroke-width: 1.5;
+            stroke-dasharray: 5 4;
+        }
+        path.measured {
+            fill: none;
+            stroke: var(--syke-measured);
+            stroke-width: 2;
+            stroke-linejoin: round;
+        }
+        .last {
+            fill: var(--syke-measured);
+        }
+        .today {
+            stroke: var(--secondary-text-color);
+            stroke-dasharray: 2 3;
+        }
+        .bar-above {
+            fill: var(--syke-measured);
+        }
+        .bar-below {
+            fill: var(--syke-average);
+        }
+        path.ghost {
+            fill: none;
+            stroke: var(--secondary-text-color);
+            stroke-width: 2;
+            stroke-dasharray: 2 2;
+            opacity: 0.8;
+        }
+        .point {
+            stroke: var(--card-background-color, #fff);
+            stroke-width: 1.5;
+        }
+        .limit {
+            stroke-opacity: 0.55;
+            stroke-dasharray: 2 3;
+        }
+        .freeze,
+        .freeze-average {
+            stroke: var(--syke-freeze);
+            stroke-width: 1.5;
+        }
+        .thaw,
+        .thaw-average {
+            stroke: var(--syke-thaw);
+            stroke-width: 1.5;
+        }
+        .freeze-average,
+        .thaw-average {
+            stroke-dasharray: 4 3;
+        }
+        .hover {
+            stroke: var(--secondary-text-color);
+            opacity: 0.6;
+        }
+
+        .look-tip b {
+            font-weight: 600;
+        }
+        .look-tip > div {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+        }
+        .dot {
+            width: 8px;
+            height: 8px;
+            margin: 0 3px;
+            border-radius: 50%;
+        }
+
+        /* ---- The tiles ---- */
+
+        .tiles {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+            margin-top: 10px;
+        }
+        .tile {
+            box-sizing: border-box;
+            height: 58px;
+            min-width: 0;
+            padding: 8px 10px;
+            border-radius: 12px;
+            background: color-mix(in srgb, var(--secondary-text-color) 6%, transparent);
+            font-size: 12px;
+            line-height: 16px;
+            color: var(--secondary-text-color);
+        }
+        /* Three beside each other have no room for the 24 px of a tile's value. */
+        .tile-value {
+            font-size: 20px;
+            line-height: 26px;
+            color: var(--primary-text-color);
+        }
+        .tile-value .unit {
+            font-size: 13px;
+        }
+
+        /* ---- The ice's layers and dates ---- */
+
+        .layers {
+            margin-top: 10px;
+        }
+        .layer-bar {
+            display: flex;
+            height: 8px;
+            border-radius: 4px;
+            overflow: hidden;
+            background: color-mix(in srgb, var(--secondary-text-color) 14%, transparent);
+        }
+        .layer-names {
+            display: flex;
+            gap: 12px;
+            height: 18px;
+            overflow: hidden;
+            white-space: nowrap;
+            font-size: 11px;
+            line-height: 18px;
+            color: var(--secondary-text-color);
+        }
+        .layer-names i {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            margin-inline-end: 4px;
+            border-radius: 2px;
+        }
+        .snow {
+            background: var(--syke-snow-color, #e5e9f0);
+        }
+        .snow-ice {
+            background: var(--syke-snow-ice-color, #9aa5b8);
+        }
+        .clear-ice {
+            background: var(--syke-clear-ice-color, #5e81ac);
+        }
+        /* The snow is as pale as a light card. */
+        .layer-names .snow {
+            box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--secondary-text-color) 40%, transparent);
+        }
+
+        .season {
+            display: grid;
+            grid-template-columns: auto minmax(0, 1fr);
+            column-gap: 12px;
+            row-gap: 2px;
+            margin-top: 10px;
+            padding-top: 7px;
+            border-top: 1px solid var(--divider-color);
+            font-size: 13px;
+            line-height: 18px;
+        }
+        .date {
+            display: grid;
+            grid-template-columns: subgrid;
+            grid-column: 1 / -1;
+            border-radius: 4px;
+        }
+        .date-name {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: var(--secondary-text-color);
+        }
+
+        .message {
+            position: absolute;
+            inset: 0;
+            display: grid;
+            place-content: center;
+            padding: var(--pad, 12px);
+            text-align: center;
+            font-size: 13px;
+            line-height: 18px;
+            color: var(--secondary-text-color);
+        }
+
+        /* ---- The line and the whole card over it ---- */
+
+        .look-line:focus-visible {
+            outline-offset: -2px;
+            border-radius: var(--ha-card-border-radius, 12px);
+        }
+
+        /* As wide as the card and as high as the window lets it be. */
+        .look-dialog {
+            padding: 0;
+            max-width: none;
+            max-height: calc(100dvh - 16px);
+            overflow: auto;
+        }
+        .look-dialog > * {
+            flex: none;
+            width: 100%;
+        }
+        /* The dialog is its card's frame. Set on the card, as the dialog's own background reads the same variable. */
+        :host([in-dialog]) ha-card {
+            --ha-card-border-width: 0;
+            --ha-card-box-shadow: none;
+            --ha-card-background: transparent;
+        }
+
+        @media (hover: hover) {
+            .close:hover {
+                color: var(--primary-text-color);
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+            .look-line:hover {
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+            .reading[role="button"]:hover {
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                box-shadow: 0 0 0 4px color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+            .date[role="button"]:hover {
+                background: color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+                box-shadow: 0 0 0 1px color-mix(in srgb, var(--secondary-text-color) 12%, transparent);
+            }
+        }
+    `
+];
+
+// src/syke-hydrology-card.ts
+var RETRY_MS = 6e4;
+var LINE_OPTIONS = ["layout", "height", "grid_options", "layout_options", "visibility"];
 var SykeHydrologyCard = class extends i4 {
   constructor() {
     super(...arguments);
-    this.form = 0;
-    this.chartHeight = 0;
-    this.gap = 0;
-    this.width = 0;
-    this.filled = 0;
-    this.spare = 0;
-    this.held = 0;
-    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measureSoon());
+    this.size = { width: 0, height: 0 };
+    this.lineFit = { rest: "words", label: true };
+    this.failures = 0;
+    /** One for each sensor, so quick taps on two parts aren't a double tap on either. */
+    this.gestures = /* @__PURE__ */ new Map();
+    this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
+    this.pointAt = (event) => {
+      if (this.chart) {
+        const { frame, stops } = this.chart;
+        const box = event.currentTarget.getBoundingClientRect();
+        const day = dayAt(frame, (event.clientX - box.left) / box.width * frame.width);
+        this.hover = stops ? nearest(stops, day) : day;
+      }
+    };
+    /**
+     * The arrow keys move the day pointed at: on a chart of measurements made now and then, such as the winter's ice,
+     * from one measurement to the next, and on a daily one by a day. Escape closes the tooltip.
+     */
+    this.moveAlong = (event) => {
+      if (event.key === "Escape") {
+        this.hover = void 0;
+      } else if (this.chart && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+        event.preventDefault();
+        this.hover = stepDay(this.hover, event.key === "ArrowLeft" ? -1 : 1, this.chart.frame, this.chart.stops);
+      }
+    };
+    this.openWhole = () => {
+      const dialog = this.renderRoot.querySelector(".look-dialog");
+      if (!dialog || dialog.open || !this.config) {
+        return;
+      }
+      const inner = document.createElement("syke-hydrology-card");
+      inner.toggleAttribute("in-dialog", true);
+      inner.setConfig(Object.fromEntries(Object.entries(this.config).filter(([key]) => !LINE_OPTIONS.includes(key))));
+      inner.hass = this.hass;
+      this.inner = inner;
+      dialog.replaceChildren(inner);
+      dialog.showModal();
+      this.place();
+      this.dialogResizes?.observe(dialog);
+      window.addEventListener("resize", this.place);
+      window.addEventListener("scroll", this.place, true);
+      void inner.updateComplete.then(this.place);
+    };
+    /** Over the card, where it stays through scrolls and resizes. */
+    this.place = () => {
+      const dialog = this.renderRoot.querySelector("dialog[open]");
+      const card = this.renderRoot.querySelector("ha-card");
+      if (dialog && card) {
+        placeDialog(dialog, card);
+      }
+    };
+    this.dialogResizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(this.place);
+    this.wholeClosed = () => {
+      this.stopFollowing();
+      this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
+      this.inner = void 0;
+      this.renderRoot.querySelector(".look-line")?.focus();
+    };
+    /** A tap on the backdrop, outside the dialog's box, closes it. */
+    this.wholeClicked = (event) => {
+      const dialog = event.currentTarget;
+      const box = dialog.getBoundingClientRect();
+      const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+      if (event.target === dialog && outside) {
+        dialog.close();
+      }
+    };
   }
   static getConfigElement() {
     return document.createElement("syke-hydrology-card-editor");
@@ -1377,31 +2428,48 @@ var SykeHydrologyCard = class extends i4 {
     return { entity: (hass ? cardEntities(hass)[0] : void 0) ?? "" };
   }
   setConfig(config) {
-    const language = browserLanguage();
+    const fail = (key, replacements) => {
+      throw new Error(translate(browserLanguage(), `error.${key}`, replacements));
+    };
     if (!config?.entity || typeof config.entity !== "string") {
-      throw new Error(translate(language, "error.invalid_configuration"));
+      fail("invalid_configuration");
     }
-    if (config.chart != null && !CHARTS.includes(config.chart)) {
-      throw new Error(translate(language, "error.invalid_chart"));
+    const removed = removedOptions(config);
+    if (removed.length) {
+      fail("removed_options", { options: removed.join(", ") });
     }
-    if (!validHeight(config)) {
-      throw new Error(translate(language, "error.invalid_height"));
+    if (!LAYOUTS.includes(config.layout ?? "full")) {
+      fail("invalid_layout");
     }
-    if (!validRowStep(config)) {
-      throw new Error(translate(language, "error.invalid_row_step"));
+    if (!CHARTS.includes(config.chart ?? "average")) {
+      fail("invalid_chart");
+    }
+    if (!validChartRows(config.chart_rows)) {
+      fail("invalid_chart_rows");
+    }
+    if (!validHeight(config.height)) {
+      fail("invalid_height");
     }
     if (config.entity !== this.config?.entity) {
       this.data = void 0;
+      this.error = void 0;
+      this.failures = 0;
       this.fetchedFor = void 0;
+      this.stopRetry();
     }
-    this.config = { ...config };
+    this.config = { ...config, title: config.title === void 0 || config.title === null ? void 0 : String(config.title) };
   }
+  // ---- The height ----
+  /** In units of 50 px, for a masonry view. */
   getCardSize() {
-    return heightCardSize(this.config ?? {}, 5, MIN_HEIGHT);
+    return Math.ceil(heightPx(this.config ?? {}, partsOf(this.hass, this.config ?? {}), false) / 50);
   }
+  /** The rows follow from the configuration, so a sections view's layout tab can't change them. */
   getGridOptions() {
-    return { columns: 12, rows: "auto", min_columns: 6, min_rows: gridMinRows(MIN_HEIGHT) };
+    const rows = rowsOf(this.config ?? {}, partsOf(this.hass, this.config ?? {}));
+    return { columns: 12, min_columns: this.isLine() ? 6 : 12, max_columns: 12, rows, min_rows: rows, max_rows: rows };
   }
+  // ---- The card's life ----
   connectedCallback() {
     super.connectedCallback();
     if (this.hass) {
@@ -1412,58 +2480,62 @@ var SykeHydrologyCard = class extends i4 {
     super.disconnectedCallback();
     this.resizes?.disconnect();
     this.observed = void 0;
-    cancelAnimationFrame(this.frame ?? 0);
+    this.gestures.forEach((gestures) => gestures.dispose());
+    this.gestures.clear();
     if (this.retry !== void 0) {
-      window.clearTimeout(this.retry);
-      this.retry = void 0;
+      this.stopRetry();
       this.fetchedFor = void 0;
     }
+    this.stopFollowing();
+    this.renderRoot.querySelector("dialog[open]")?.close();
   }
   shouldUpdate(changed) {
     if ([...changed.keys()].some((key) => key !== "hass") || !this.config) {
       return true;
     }
     const previous = changed.get("hass");
-    return !previous || this.stationEntities().some((id) => previous.states[id] !== this.hass?.states[id]) || // A new day moves today's line and the measurements' ages, and is when the averages move on.
-    this.today() !== this.drawnDay || // The registry names the sensor, and it can come in after the states. The frontend builds the function that
+    return !previous || stationEntities(this.hass, this.config.entity).some((id) => previous.states[id] !== this.hass?.states[id]) || // A new day moves today's line and the measurements' ages, and is when the averages move on.
+    today(this.hass) !== this.drawnDay || // The registry names the sensor, and it can come in after the states. The frontend builds the function that
     // reads the name from it a moment later still, so a change of either is drawn.
     previous.entities !== this.hass?.entities || previous.formatEntityName !== this.hass?.formatEntityName || previous.locale !== this.hass?.locale || previous.language !== this.hass?.language;
   }
-  render() {
-    if (!this.hass || !this.config) {
-      return A;
+  willUpdate(changed) {
+    if (changed.size === 1 && changed.has("hover")) {
+      return;
     }
-    if (!this.hass.states[this.config.entity]) {
-      return this.message(this.text("error.entity_not_found", { entity: this.config.entity }));
-    }
-    if (this.error) {
-      return this.message(this.error);
-    }
-    if (!this.data) {
-      return b2`<ha-card style=${this.cardStyle()}><div class="card"></div></ha-card>`;
-    }
-    const forms = this.forms(this.data);
-    const form = forms[Math.min(this.form, forms.length - 1)];
-    const chart = this.chartHeight || form.chart || MIN_CHART;
-    const held = this.isHeld();
-    return b2`
-            <ha-card class=${[held ? "held" : "", form.header ? "" : "centred"].join(" ")} style=${this.cardStyle()}>
-                <div class="card ${form.row ? "row-card" : ""}">${this.width ? form.render(chart) : A}</div>
-            </ha-card>
-            <div class="measurer" aria-hidden="true"></div>
-        `;
+    this.drawnDay = today(this.hass);
+    this.chart = this.data && !this.isLine() && this.size.width && this.size.height ? this.makeChart(this.data) : void 0;
   }
   updated(changed) {
-    this.drawnDay = this.today();
-    void this.fetch();
-    const card = this.renderRoot.querySelector("ha-card");
-    if (card && card !== this.observed) {
-      this.resizes?.disconnect();
-      this.resizes?.observe(card);
-      this.observed = card;
+    super.updated(changed);
+    if (this.inner && changed.has("hass")) {
+      this.inner.hass = this.hass;
     }
-    if (![...changed.keys()].every((key) => ["filled", "spare", "chartHeight", "gap", "held", "pointed"].includes(String(key)))) {
-      this.measureSoon();
+    void this.fetch();
+    const part = this.renderRoot.querySelector(this.isLine() ? ".look-line" : ".plot") ?? void 0;
+    if (part !== this.observed) {
+      this.resizes?.disconnect();
+      if (part) {
+        this.resizes?.observe(part);
+      }
+      this.observed = part;
+    }
+    this.measure();
+  }
+  isLine() {
+    return this.config?.layout === "line";
+  }
+  measure() {
+    if (this.isLine()) {
+      const fit = measureLine(this.renderRoot, this.lineFit);
+      if (fit.rest !== this.lineFit.rest) {
+        this.lineFit = fit;
+      }
+      return;
+    }
+    const box = this.renderRoot.querySelector(".plot");
+    if (box && (box.clientWidth !== this.size.width || box.clientHeight !== this.size.height)) {
+      this.size = { width: box.clientWidth, height: box.clientHeight };
     }
   }
   async fetch() {
@@ -1473,7 +2545,7 @@ var SykeHydrologyCard = class extends i4 {
     if (!hass?.callWS || !entity || !state || this.retry !== void 0) {
       return;
     }
-    const key = [entity, this.today(), ...this.stationEntities().map((id) => hass.states[id]?.last_updated ?? "")].join("|");
+    const key = [entity, today(hass), ...stationEntities(hass, entity).map((id) => hass.states[id]?.last_updated ?? "")].join("|");
     if (key === this.fetchedFor) {
       return;
     }
@@ -1483,11 +2555,13 @@ var SykeHydrologyCard = class extends i4 {
       if (key === this.fetchedFor) {
         this.data = data;
         this.error = void 0;
+        this.failures = 0;
       }
     } catch (error) {
       if (key !== this.fetchedFor) {
         return;
       }
+      this.failures += 1;
       const code = error?.code;
       if (code === "not_supported" || code === "not_found") {
         this.error = this.text("error.not_supported", { entity });
@@ -1497,228 +2571,145 @@ var SykeHydrologyCard = class extends i4 {
       this.retry = window.setTimeout(() => {
         this.retry = void 0;
         this.fetchedFor = void 0;
-        this.error = void 0;
-      }, RETRY);
+        this.requestUpdate();
+      }, RETRY_MS);
     }
   }
-  /** The card's sensor and the other sensors of its station, found through its device in the registry. */
-  stationEntities() {
-    const entity = this.config?.entity ?? "";
-    const device = this.hass?.entities?.[entity]?.device_id;
-    if (!device) {
-      return [entity];
-    }
-    return [
-      entity,
-      ...Object.values(this.hass?.entities ?? {}).flatMap(
-        (entry) => entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : []
-      )
-    ];
+  stopRetry() {
+    window.clearTimeout(this.retry);
+    this.retry = void 0;
   }
-  measureSoon() {
-    cancelAnimationFrame(this.frame ?? 0);
-    this.frame = requestAnimationFrame(() => this.measure());
-  }
-  /**
-   * The content's width, then the form: on automatic rows the richest, filling whole rows with its chart, and held to
-   * a height the richest that fits it with its chart at least 90 px, the chart taking what is left.
-   */
-  measure() {
-    const card = this.renderRoot.querySelector("ha-card");
-    const inner = card?.querySelector(":scope > .card");
-    if (!card || !inner || !card.clientWidth || !this.data || !this.config) {
-      return;
+  // ---- Drawing ----
+  render() {
+    if (!this.hass || !this.config) {
+      return A;
     }
-    const style = getComputedStyle(inner);
-    const width = Math.floor(inner.clientWidth - px(style.paddingLeft) - px(style.paddingRight));
-    if (width !== this.width) {
-      this.width = width;
-      return;
+    const { config, data } = this;
+    const parts = partsOf(this.hass, config);
+    const height = heightPx(config, parts, this.layout === "grid");
+    const card = (content) => b2`<ha-card style="height: ${height}px">${content}</ha-card>`;
+    const message = this.hass.states[config.entity] ? (
+      // Data already drawn is worth more than the news that it couldn't be read again. But the ice may have weakened
+      // since, so it is kept over one failure only.
+      data && (data.kind !== "ice" || this.failures < 2) ? void 0 : this.error
+    ) : this.text("error.entity_not_found", { entity: config.entity });
+    if (message) {
+      return card(b2`<div class="message">${message}</div>`);
     }
-    const forms = this.forms(this.data);
-    const room = this.room(card, forms);
-    if (room === void 0) {
-      this.form = 0;
-      this.held = 0;
-      this.fillRows(card, inner, forms[0]);
-      return;
+    if (!data) {
+      return card(A);
     }
-    this.filled = 0;
-    this.spare = 0;
-    const chrome = px(getComputedStyle(card).borderTopWidth) + px(getComputedStyle(card).borderBottomWidth);
-    let chosen = forms.length - 1;
-    let chart = 0;
-    for (const [index, form] of forms.entries()) {
-      const least = form.least ?? MIN_CHART;
-      const needed = this.measureForm(form, form.chart ? least : 0, card.clientWidth) + chrome;
-      if (needed <= room + 0.01) {
-        chosen = index;
-        chart = form.chart ? least + Math.floor(room - needed) : 0;
-        break;
-      }
+    const reading = data.kind === "ice" ? this.iceReading(data) : this.measurementReading(data);
+    if (this.isLine()) {
+      return b2`${card(this.line(reading))}
+                <dialog class="look-dialog" aria-label=${reading.title} @close=${this.wholeClosed} @click=${this.wholeClicked}></dialog>`;
     }
-    this.form = chosen;
-    this.grow(forms[chosen], chart);
-  }
-  /**
-   * Gives the chart `chart` pixels, of which what it has over its own height first widens its gaps to the header and
-   * the foot, by up to `CHART_GAP_PX` each, as a chart stretched close to them looks cramped. The chart takes the rest.
-   */
-  grow(form, chart) {
-    const over = form.chart ? chart - form.chart : 0;
-    const gap = Math.min(CHART_GAP_PX, Math.max(0, Math.floor(over / 2)));
-    this.gap = gap;
-    this.chartHeight = chart - 2 * gap;
-  }
-  /**
-   * The height the card is held to, or undefined on automatic rows. A card growing up to a limit is held only once its
-   * richest form wouldn't fit under it.
-   */
-  room(card, forms) {
-    const config = this.config ?? {};
-    const mode = heightMode(config);
-    if (mode === "max" && config.max_height && heightStyle(config, this.layout, MIN_HEIGHT).startsWith("max-height")) {
-      const limit = Math.max(config.max_height, MIN_HEIGHT);
-      const chrome = px(getComputedStyle(card).borderTopWidth) + px(getComputedStyle(card).borderBottomWidth);
-      const richest = this.measureForm(forms[0], forms[0].chart ?? 0, card.clientWidth, false) + chrome;
-      if (richest <= limit) {
-        this.held = 0;
-        return void 0;
-      }
-      this.held = limit;
-      return limit;
-    }
-    if (!heightStyle(config, this.layout, MIN_HEIGHT)) {
-      return void 0;
-    }
-    return card.offsetHeight;
-  }
-  /**
-   * A form's height at the card's width, drawn in a hidden copy so the card itself never changes size to be measured.
-   * Held, its texts keep to one line, as the card's do.
-   */
-  measureForm(form, chart, width, held = true) {
-    const measurer = this.renderRoot.querySelector(".measurer");
-    if (!measurer) {
-      return 0;
-    }
-    measurer.style.width = `${width}px`;
-    D(
-      b2`<div class=${held ? "held" : ""}>
-                <div class="card ${form.row ? "row-card" : ""} measured-copy">${form.render(chart)}</div>
-            </div>`,
-      measurer
+    return card(
+      b2`<div class="card">
+                ${this.header(reading)} ${this.chartPart()}
+                ${data.kind === "ice" ? b2`${parts.layers ? this.layers(data) : A} ${parts.season ? this.season(data) : A}` : parts.tiles ? this.tiles(data) : A}
+            </div>`
     );
-    const height = measurer.querySelector(".measured-copy")?.getBoundingClientRect().height ?? 0;
-    D(A, measurer);
-    const card = this.renderRoot.querySelector("ha-card");
-    return height / (card ? drawnScale(card) : 1);
   }
-  /**
-   * On automatic rows in a sections view, the card takes the whole rows its content needs, or the half rows with
-   * `row_step: half`, up to the limit of a card that grows up to one. The chart takes the room left over.
-   */
-  fillRows(card, inner, form) {
-    const limit = fillLimit(this.config ?? {}, this.layout, MIN_HEIGHT);
-    if (!limit) {
-      this.filled = 0;
-      this.spare = 0;
-      this.grow(form, form.chart ?? 0);
-      return;
+  header(reading) {
+    return b2`<div class="look-header">
+                ${this.disc(reading)}
+                <span class="look-title" title=${reading.title}>${reading.title}</span>
+                ${this.tappable(reading.entity, "reading", reading.value)}
+                ${this.hasAttribute("in-dialog") ? b2`<button
+                              class="close"
+                              title=${this.text("card.close")}
+                              aria-label=${this.text("card.close")}
+                              @click=${() => this.closest("dialog")?.close()}
+                          >
+                              <ha-icon icon="mdi:close"></ha-icon>
+                          </button>` : A}
+            </div>
+            <div class="look-sub ${reading.old ? "old" : ""}">
+                <div class="told" title=${reading.sub.join(" \xB7 ")}>
+                    ${reading.sub.map(
+      (text, index) => b2`<span class="cut ${index === reading.kept ? "kept" : ""}">${index ? " \xB7 " : ""}${text}</span>`
+    )}
+                </div>
+                ${reading.pill ? b2`<span class="pill">${reading.pill}</span>` : A}
+            </div>`;
+  }
+  disc(reading) {
+    return b2`<div class="look-disc" style=${reading.color ? `--look-state: ${reading.color}` : A}>
+            ${this.config?.icon ? b2`<ha-icon .icon=${this.config.icon}></ha-icon>` : reading.icon}
+        </div>`;
+  }
+  /** A title of only spaces is none. */
+  heading(byDefault) {
+    return this.config?.title ? this.config.title.trim() : byDefault;
+  }
+  /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+  tappable(entity, classes, content) {
+    if (!entity || !isTappable(this.config ?? {})) {
+      return b2`<div class=${classes}>${content}</div>`;
     }
-    const last = inner.lastElementChild;
-    if (!last) {
-      return;
+    const gestures = this.gesturesFor(entity);
+    return b2`<div
+            class=${classes}
+            role="button"
+            tabindex="0"
+            @pointerdown=${(event) => gestures.pointerDown(event)}
+            @pointerup=${() => gestures.pointerUp()}
+            @pointercancel=${() => gestures.pointerUp()}
+            @pointerleave=${() => gestures.pointerUp()}
+            @click=${() => gestures.click()}
+            @keydown=${(event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        gestures.click();
+      }
+    }}
+        >
+            ${content}
+        </div>`;
+  }
+  gesturesFor(entity) {
+    let detector = this.gestures.get(entity);
+    if (!detector) {
+      detector = new GestureDetector(
+        () => this.config,
+        (gesture) => this.act(entity, gesture)
+      );
+      this.gestures.set(entity, detector);
     }
-    const content = (last.getBoundingClientRect().bottom - card.getBoundingClientRect().top) / drawnScale(card) + px(getComputedStyle(inner).paddingBottom) + px(getComputedStyle(card).borderBottomWidth) - Math.max(0, this.chartHeight - (form.chart ?? 0)) - 2 * this.gap;
-    const filled = filledHeight(content, this.config ?? {}, limit);
-    this.filled = filled;
-    this.spare = spareRoom(filled, content);
-    this.grow(form, (form.chart ?? 0) + (form.chart ? this.spare : 0));
+    return detector;
   }
-  /** Whether the card is held to a height, so its texts keep to one line. */
-  isHeld() {
-    return this.held > 0 || heightStyle(this.config ?? {}, this.layout, MIN_HEIGHT) !== "" && !this.growsToLimit();
-  }
-  /** A card with `height_mode: max` is held only once its content passes the limit. */
-  growsToLimit() {
-    return heightMode(this.config ?? {}) === "max" && heightStyle(this.config ?? {}, this.layout, MIN_HEIGHT).startsWith("max-height");
-  }
-  cardStyle() {
-    const gap = this.gap ? `--syke-gap: ${this.gap}px` : "";
-    const style = this.held ? `height: ${this.held}px` : filledStyle(this.config ?? {}, this.layout, MIN_HEIGHT, this.filled);
-    return [style, gap].filter(Boolean).join("; ");
-  }
-  // ---- The forms ----
-  forms(data) {
-    return data.kind === "measurement" ? this.measurementForms(data) : this.iceForms(data);
-  }
-  measurementForms(data) {
-    const difference2 = this.config?.chart === "difference";
-    const draw = (height) => this.chartRoom(
-      difference2 ? differenceChart(data, this.today(), this.width, height, this.formats()) : averageChart(data, this.today(), this.width, height, this.formats()),
-      (day) => this.measurementTip(data, day)
+  act(entity, gesture) {
+    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
+    this.dispatchEvent(
+      new CustomEvent("hass-action", {
+        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
+        bubbles: true,
+        composed: true
+      })
     );
-    const chart = difference2 ? DIFFERENCE_CHART : MEASUREMENT_CHART;
-    return [
-      {
-        header: true,
-        chart,
-        render: (height) => b2`${this.measurementHeader(data)} ${draw(height)} ${this.measurementFoot(data, difference2)}`
-      },
-      {
-        header: true,
-        chart,
-        render: (height) => b2`${this.measurementHeader(data)} ${draw(height)}`
-      },
-      // Two rows: the row with the past and coming weeks under it, as wide as the card.
-      {
-        header: true,
-        row: true,
-        chart: SPARK_CHART,
-        least: SPARK_CHART,
-        render: (height) => b2`${this.measurementRow(data)}
-                        <div class="spark-room">${sparkline(data, this.today(), height)}</div>`
-      },
-      { header: false, row: true, render: () => this.measurementRow(data) }
-    ];
-  }
-  iceForms(data) {
-    const day = this.today();
-    const now = iceOn(data, day);
-    const winter = winterOf(day);
-    const gaugePart = now ? b2`<div class="gauge-room">${gauge(now, data, averageOn(data.average, day), this.width, this.formats())}</div>` : A;
-    return [
-      {
-        header: true,
-        chart: ICE_CHART,
-        render: (height) => b2`${this.iceHeader(data, now, winter)} ${this.iceChart(data, winter, height)} ${this.iceLegend(data, winter)}
-                    ${this.oldLine(data, now)} ${this.seasonRows(data, winter)}`
-      },
-      {
-        header: true,
-        chart: ICE_CHART,
-        render: (height) => b2`${this.iceHeader(data, now, winter)} ${this.iceChart(data, winter, height)} ${this.iceLegend(data, winter)}
-                    ${this.oldLine(data, now)}`
-      },
-      {
-        header: false,
-        render: () => b2`${this.iceTop(data, now)} ${gaugePart} ${this.layers(now)} ${this.oldLine(data, now)}
-                    ${this.seasonRows(data, winter)}`
-      },
-      { header: false, render: () => b2`${this.iceTop(data, now)} ${gaugePart} ${this.layers(now)} ${this.oldLine(data, now)}` },
-      { header: false, render: () => b2`${this.iceTop(data, now)} ${gaugePart} ${this.oldLine(data, now)}` },
-      { header: false, render: () => this.iceTop(data, now) },
-      { header: false, row: true, render: () => this.iceRow(data, now, winter) }
-    ];
   }
   // ---- A measurement ----
-  measurementName(data) {
+  measurementReading(data) {
+    const day = today(this.hass);
+    const point = currentPoint(data, day);
+    const last = data.points.at(-1)?.[0];
     const state = data.entity_id ? this.hass?.states[data.entity_id] : void 0;
-    if (!state) {
-      return data.measurement;
-    }
-    return this.hass?.formatEntityName?.(state, [{ type: "entity" }]) || String(state.attributes.friendly_name ?? data.measurement);
+    const name = state ? this.hass?.formatEntityName?.(state, [{ type: "entity" }]) || String(state.attributes.friendly_name ?? data.measurement) : data.measurement;
+    const when = point ? this.day(point[0]) : last ? this.text("card.measured", { day: this.fullDay(last) }) : "";
+    const pill = point && this.againstAverage(data, point);
+    const rest = pill ? { long: pill, short: this.differenceOf(data, point)?.signed, icon: "mdi:chart-line-variant" } : !point && last ? { long: when, short: this.day(last), icon: "mdi:calendar" } : void 0;
+    return {
+      icon: b2`<ha-state-icon .hass=${this.hass} .stateObj=${state}></ha-state-icon>`,
+      title: this.heading(name),
+      main: this.withUnit(data, point?.[1]),
+      rest,
+      value: this.value(data, point?.[1]),
+      sub: [data.station, when].filter(Boolean),
+      kept: 1,
+      pill,
+      entity: data.entity_id ?? void 0
+    };
   }
   /** The decimals the measurement's sensor is shown with. */
   decimals(data) {
@@ -1728,958 +2719,405 @@ var SykeHydrologyCard = class extends i4 {
     }
     return data.unit === "m" ? 2 : data.unit === "cm" || data.unit === "mm" ? 0 : 1;
   }
-  /** The newest value's difference from its average, short, so the header keeps to one line whenever it can. */
-  differenceText(data) {
-    const point = currentPoint(data, this.today());
-    const value = point ? difference(data, point) : void 0;
-    if (value === void 0) {
-      return void 0;
-    }
+  value(data, value) {
+    const unit = data.unit ?? "";
+    return b2`${value === void 0 ? "\u2013" : this.number(value, this.decimals(data))} <span class="unit">${unit}</span>`;
+  }
+  withUnit(data, value) {
+    return `${value === void 0 ? "\u2013" : this.number(value, this.decimals(data))} ${data.unit ?? ""}`.trim();
+  }
+  /** An amount the measurement differs by, in the unit it reads best in, and rounded as it is written. */
+  amount(data, value) {
     const shown = differenceIn(data.unit, value);
     const decimals = shown.unit === "cm" || shown.unit === "mm" ? 0 : this.decimals(data);
-    const rounded = Number(shown.value.toFixed(decimals));
-    if (rounded === 0) {
-      return this.text("card.at_average");
+    return { value: Number(shown.value.toFixed(decimals)), decimals, unit: shown.unit ?? "" };
+  }
+  differenceOf(data, point) {
+    const raw = difference(data, point);
+    if (raw === void 0) {
+      return void 0;
     }
-    const amount = `${this.number(Math.abs(rounded), decimals)} ${shown.unit ?? ""}`.trim();
-    return this.text(rounded > 0 ? "card.above" : "card.below", { value: amount });
+    const { value, decimals, unit } = this.amount(data, raw);
+    return {
+      value,
+      plain: `${this.number(Math.abs(value), decimals)} ${unit}`.trim(),
+      signed: `${this.number(value, decimals, true)} ${unit}`.trim()
+    };
   }
-  measurementHeader(data) {
-    const day = this.today();
-    const point = currentPoint(data, day);
-    const last = lastMeasured(data);
-    const sub = point ? this.text("card.measured", { day: this.day(point[0]) }) : last ? this.text("card.measured", { day: this.day(last, true) }) : "";
-    const delta = this.differenceText(data);
-    return b2`<div class="header">
-            <div class="titles">
-                <div class="name one-line" title=${this.measurementName(data)}>${this.measurementName(data)}</div>
-                <div class="sub one-line">${[data.station, sub].filter(Boolean).join(" \xB7 ")}</div>
-            </div>
-            ${point ? b2`<div class="value">
-                          <div class="number">
-                              ${this.number(point[1], this.decimals(data))} <span class="unit">${data.unit ?? ""}</span>
-                          </div>
-                          ${delta ? b2`<span class="chip ${(difference(data, point) ?? 0) > 0 ? "above" : ""}">${delta}</span>` : A}
-                      </div>` : A}
-        </div>`;
-  }
-  aheadText(data) {
-    const day = this.today();
-    const now = averageOn(data.average, day, data.average_back);
-    let ahead = 60;
-    while (ahead >= 14 && averageOn(data.average, addDays(day, ahead), data.average_back) === void 0) {
-      ahead -= 1;
+  againstAverage(data, point) {
+    const found = this.differenceOf(data, point);
+    if (!found) {
+      return void 0;
     }
-    const later = averageOn(data.average, addDays(day, ahead), data.average_back);
-    if (later === void 0 || ahead < 14) {
-      return "";
-    }
-    if (now === void 0) {
-      return this.text("card.later", {
-        value: `${this.number(later, this.decimals(data))} ${data.unit ?? ""}`.trim(),
-        days: String(ahead)
-      });
-    }
-    const change = differenceIn(data.unit, later - now);
-    const decimals = change.unit === "cm" || change.unit === "mm" ? 0 : this.decimals(data);
-    const rounded = Number(change.value.toFixed(decimals));
-    const sign = rounded > 0 ? "+" : rounded === 0 ? "\xB1" : "";
-    const value = `${sign}${this.number(rounded, decimals)} ${change.unit ?? ""}`.trim();
-    return this.text("card.change", { value, days: String(ahead) });
-  }
-  measurementFoot(data, difference2) {
-    const ahead = this.aheadText(data);
-    if (difference2) {
-      const unit = differenceIn(data.unit, 0).unit ?? "";
-      return b2`<div class="foot">
-                <span>${this.text("card.difference_axis", { unit })}</span><span class="ahead">${ahead}</span>
-            </div>`;
-    }
-    return b2`<div class="foot">
-            <span class="legend"><i class="line measured"></i>${this.text("card.legend_measured")}</span>
-            <span class="legend"><i class="line average"></i>${this.averageLegend(data.years)}</span>
-            <span class="ahead">${ahead}</span>
-        </div>`;
-  }
-  measurementRow(data) {
-    const point = currentPoint(data, this.today());
-    const last = lastMeasured(data);
-    const state = data.entity_id ? this.hass?.states[data.entity_id] : void 0;
-    const delta = this.differenceText(data);
-    return b2`<div class="row">
-            <div class="row-icon"><ha-state-icon .hass=${this.hass} .stateObj=${state}></ha-state-icon></div>
-            <div class="row-titles">
-                <div class="one-line">${this.measurementName(data)}</div>
-                <div class="one-line sub">${[data.station, last ? this.day(last, !point) : ""].filter(Boolean).join(" \xB7 ")}</div>
-            </div>
-            <div class="spacer"></div>
-            ${point ? b2`<div class="row-value">
-                          <div class="number">
-                              ${this.number(point[1], this.decimals(data))} <span class="unit">${data.unit ?? ""}</span>
-                          </div>
-                          ${delta ? b2`<span class="chip ${(difference(data, point) ?? 0) > 0 ? "above" : ""}">${delta}</span>` : A}
-                      </div>` : A}
-        </div>`;
-  }
-  // ---- The ice ----
-  winterName(winter) {
-    return `${winter}\u2013${String(winter + 1).slice(2)}`;
-  }
-  classColor(now) {
-    return now.old ? OLD_COLOR : CLASS_COLORS[now.bearingClass];
-  }
-  iceHeader(data, now, winter) {
-    const title = data.measures_ice ? this.text("ice.winter", { winter: this.winterName(winter) }) : this.text("ice.dates_only");
-    if (!now) {
-      const last = data.measurements.at(-1)?.day;
-      const sub = data.measures_ice ? last ? this.text("card.measured", { day: this.day(last, true) }) : this.text("ice.never") : "";
-      return b2`<div class="header">
-                <div class="titles">
-                    <div class="name one-line">${title}</div>
-                    <div class="sub one-line">${[data.station, sub].filter(Boolean).join(" \xB7 ")}</div>
-                </div>
-                ${data.measures_ice ? b2`<div class="value"><span class="chip neutral">${this.text("ice.no_ice")}</span></div>` : A}
-            </div>`;
-    }
-    const m2 = now.measurement;
-    const age = b2`<span class=${now.old ? "old" : ""}>${this.age(now.age)}</span>`;
-    const total = now.measurement.weak ? this.text("ice.weak_short") : m2.total !== null ? this.text("ice.total", { value: this.number(m2.total, 0) }) : "";
-    return b2`<div class="header">
-            <div class="titles">
-                <div class="name one-line">${title}</div>
-                <div class="sub one-line">${data.station} · ${this.day(m2.day)}, ${age}${total ? ` \xB7 ${total}` : ""}</div>
-            </div>
-            <div class="value">
-                <div class="number">${this.number(now.bearing, 0)} <span class="unit">cm</span></div>
-                <span class="chip" style=${this.chipStyle(this.classColor(now))}
-                    ><ha-icon .icon=${CLASS_ICONS[now.bearingClass]}></ha-icon>${this.text(`ice.class.${now.bearingClass}`)}</span
-                >
-            </div>
-        </div>`;
-  }
-  iceChart(data, winter, height) {
-    const drawn = winterChart(data, this.today(), winter, this.width, height, this.formats());
-    const { limits } = drawn;
-    const spaced = limits.every((mark, index) => index === 0 || Math.abs(mark.y - limits[index - 1].y) >= ICON_ROOM);
-    const ghost = lastWinter(data, winter, this.today());
-    const days = ghost.size ? [...ghost.keys()] : data.measurements.map((m2) => m2.day);
-    return this.chartRoom(
-      drawn,
-      (day) => this.iceTip(data, day, ghost),
-      b2`${spaced ? limits.map(
-        (mark) => b2`<ha-icon
-                                  class="limit-icon"
-                                  .icon=${CLASS_ICONS[mark.limit]}
-                                  style=${`top: ${mark.y - 6}px; left: ${WINTER_LEFT - 34}px; color: ${CLASS_COLORS[mark.limit]}`}
-                              ></ha-icon>`
-      ) : A}`,
-      days
-    );
-  }
-  // ---- Pointing at a chart ----
-  /** A chart with the day pointed at in it: a line on the day and its values in a box beside it. */
-  chartRoom(drawn, tip, extra = A, stops) {
-    const { frame } = drawn;
-    const last = addDays(frame.from, frame.days);
-    const inFrame = stops?.filter((day) => day >= frame.from && day <= last).sort();
-    const snap = (day) => inFrame ? nearest(inFrame, day) : day;
-    const pointed = this.pointed && this.pointed >= frame.from && this.pointed <= last ? this.pointed : void 0;
-    const x2 = pointed ? xOf(frame, pointed) : 0;
-    const flip = x2 > (frame.left + frame.right) / 2;
-    return b2`<div
-            class="chart-room"
-            tabindex="0"
-            role="group"
-            aria-label=${this.text("tooltip.chart")}
-            @pointermove=${(event) => this.point(event, frame, snap)}
-            @pointerdown=${(event) => this.point(event, frame, snap)}
-            @pointerleave=${(event) => {
-      if (event.pointerType === "mouse") {
-        this.pointed = void 0;
-      }
-    }}
-            @keydown=${(event) => this.step(event, frame, inFrame)}
-            @blur=${() => this.pointed = void 0}
-        >
-            ${drawn.chart} ${extra}
-            ${pointed ? b2`<div class="pointer" style=${`left: ${x2}px`}></div>
-                          <div class="tip" style=${flip ? `right: ${this.width - x2 + 8}px` : `left: ${x2 + 8}px`}>
-                              <div class="tip-day">${this.day(pointed, true)}</div>
-                              ${tip(pointed).map((line) => b2`<div>${line}</div>`)}
-                          </div>` : A}
-        </div>`;
-  }
-  point(event, frame, snap) {
-    const room = event.currentTarget;
-    const box = room.getBoundingClientRect();
-    const scale = box.width / (room.offsetWidth || box.width || 1);
-    this.pointed = snap(dayAt(frame, (event.clientX - box.left) / scale));
+    return found.value === 0 ? this.text("card.at_average") : this.text(found.value > 0 ? "card.above" : "card.below", { value: found.plain });
   }
   /**
-   * The arrow keys move the day pointed at: on a chart of measurements made now and then, such as the winter's ice,
-   * from one measurement to the next, and on a daily one by a day. Escape closes the tooltip.
+   * The average of the reading's day, and for a daily measurement its change over a week and the value a year ago. The
+   * others are measured too seldom for those, so they have the measurement before and the average year's peak.
    */
-  step(event, frame, stops) {
-    if (event.key === "Escape") {
-      this.pointed = void 0;
-      return;
+  tiles(data) {
+    const day = today(this.hass);
+    const point = currentPoint(data, day);
+    const at = point?.[0] ?? day;
+    const tile = (name, value, title = name) => b2`<div class="tile" title=${title}>
+                <span class="cut">${name}</span>
+                <div class="tile-value cut">${value}</div>
+            </div>`;
+    const average = averageAt(data, at);
+    const tiles = [tile(this.text("tile.average"), this.value(data, average))];
+    if (isDaily(data)) {
+      const change = point && weekChange(data, point);
+      const amount = change === void 0 ? void 0 : this.amount(data, change);
+      const unit = amount?.unit ?? this.amount(data, 0).unit;
+      tiles.push(
+        tile(
+          this.text("tile.week"),
+          b2`${amount ? this.number(amount.value, amount.decimals, true) : "\u2013"} <span class="unit">${unit}</span>`
+        ),
+        tile(this.text("tile.year_ago"), this.value(data, valueNear(data, addDays(at, -365))))
+      );
+    } else {
+      const previous = previousPoint(data, point);
+      const peak = averagePeak(data);
+      const peakDay = peak ? this.day(`2000-${peak[0]}`) : "";
+      const name = this.text("tile.previous");
+      tiles.push(
+        tile(name, this.value(data, previous?.[1]), previous ? `${name} ${this.fullDay(previous[0])}` : name),
+        tile(
+          this.text("tile.peak", { day: peakDay }).trim(),
+          this.value(data, peak?.[1]),
+          this.text("tile.peak_long", { day: peakDay }).trim()
+        )
+      );
     }
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") {
-      return;
-    }
-    event.preventDefault();
-    this.pointed = stepDay(this.pointed, event.key === "ArrowLeft" ? -1 : 1, frame, stops);
+    return b2`<div class="tiles">${tiles}</div>`;
   }
+  // ---- The ice ----
+  iceReading(data) {
+    const entity = this.config?.entity ?? "";
+    const bearing = stationSensor(this.hass, entity, "ice_bearing") ?? entity;
+    const day = today(this.hass);
+    const now = iceOn(data, day);
+    if (!now) {
+      return this.noIce(data, bearing);
+    }
+    const { measurement, old } = now;
+    const name = this.bears(now);
+    const age = this.ago(now.age);
+    const thickness = `${this.number(now.bearing, 0)} cm`;
+    const own = this.config?.title !== void 0 && this.config.title !== "";
+    const when = `${this.day(measurement.day)}, ${age}`;
+    const sub = old ? [this.text("ice.may_have_weakened", { age }), ...own ? [name] : []] : [own ? name : data.station, when].filter(Boolean);
+    return {
+      icon: b2`<ha-icon .icon=${CLASS_ICONS[now.bearingClass]}></ha-icon>`,
+      color: old ? "var(--syke-old)" : CLASS_COLORS[now.bearingClass],
+      title: this.heading(name),
+      main: name,
+      rest: {
+        long: `${thickness} \xB7 ${age}`,
+        // Of an old measurement the age tells more than the thickness.
+        ...old ? { short: age, icon: "mdi:clock-alert-outline", tone: "old" } : { short: thickness, icon: "mdi:arrow-collapse-down" }
+      },
+      value: b2`${this.number(now.bearing, 0)} <span class="unit">cm</span>`,
+      sub,
+      kept: old ? 0 : 1,
+      old,
+      entity: bearing
+    };
+  }
+  noIce(data, entity) {
+    const day = today(this.hass);
+    const last = data.measurements.at(-1)?.day;
+    const freeze = data.events.freeze_up;
+    const average = freeze && averageDay(freeze, winterOf(day));
+    const name = this.text(data.measures_ice ? "ice.title" : "ice.dates_only");
+    const measured = !data.measures_ice ? "" : last ? this.text("card.measured", { day: this.fullDay(last) }) : this.text("ice.never");
+    return {
+      icon: b2`<ha-icon icon="mdi:snowflake"></ha-icon>`,
+      title: this.heading(name),
+      main: data.measures_ice ? this.text("ice.no_ice") : name,
+      rest: average && average >= day ? { long: this.text("ice.freezes_short", { day: this.day(average) }), short: this.day(average), icon: "mdi:snowflake" } : void 0,
+      value: data.measures_ice ? b2`<span class="pill">${this.text("ice.no_ice")}</span>` : b2``,
+      sub: [data.station, measured].filter(Boolean),
+      kept: 1,
+      entity: data.measures_ice ? entity : void 0
+    };
+  }
+  /** What the ice bears, or bore when the measurement is old. */
+  bears(now) {
+    if (now.measurement.weak) {
+      return this.text(now.old ? "ice.weak_old" : "ice.weak");
+    }
+    return this.text(`ice.${now.old ? "class_old" : "class"}.${now.bearingClass}`);
+  }
+  layers(data) {
+    const now = iceOn(data, today(this.hass));
+    const measured = now && !now.measurement.weak && now.measurement.clear !== null ? now.measurement : void 0;
+    const layers = [
+      ["snow", "ice.snow", measured?.snow_on_ice ?? 0],
+      ["snow-ice", "ice.snow_ice", measured?.snow_ice ?? 0],
+      ["clear-ice", "ice.clear_ice", measured?.clear ?? 0]
+    ];
+    return b2`<div class="layers">
+            <div class="layer-bar">
+                ${measured ? layers.map(([kind, , value]) => b2`<div class=${kind} style="flex: ${value} 1 0"></div>`) : A}
+            </div>
+            <div class="layer-names">
+                ${layers.map(
+      ([kind, key, value]) => b2`<span><i class=${kind}></i>${this.text(key)} ${measured ? `${this.number(value, 0)} cm` : "\u2013"}</span>`
+    )}
+            </div>
+        </div>`;
+  }
+  /** The winter's freeze-up and break-up, each with its day or the average day it is expected on. */
+  season(data) {
+    const day = today(this.hass);
+    const winter = winterOf(day);
+    const { freeze_up: freeze, break_up: breakUp } = data.events;
+    const frozen = eventIn(freeze, winter) !== void 0;
+    const row = (kind, key, event, waits) => {
+      const happened = eventIn(event, winter);
+      const average = event && averageDay(event, winter);
+      const last = eventIn(event, winter - 1);
+      let told = "\u2013";
+      let more = "";
+      if (happened) {
+        const days = average ? daysBetween(average, happened) : void 0;
+        const against = days === void 0 ? "" : days === 0 ? this.text("ice.on_time") : this.days(days > 0 ? "ice.late" : "ice.early", Math.abs(days));
+        told = [this.day(happened), against].filter(Boolean).join(" \xB7 ");
+      } else if (average) {
+        const lastTime = last ? this.text("ice.last_time", { day: this.day(last) }) : "";
+        told = [this.day(average), waits ? this.until(daysBetween(day, average)) : lastTime].filter(Boolean).join(" \xB7 ");
+        more = waits && kind === "freeze" && lastTime ? `, ${lastTime}` : "";
+      }
+      return this.tappable(
+        stationSensor(this.hass, this.config?.entity ?? "", kind === "freeze" ? "freeze_up" : "break_up"),
+        "date",
+        b2`<span class="date-name"
+                        ><i class="key ${kind} ${happened ? "" : "coming"}"></i
+                        >${this.text(`ice.${key}${happened ? "" : "_average"}`)}</span
+                    ><span class="cut" title=${told + more}>${told}<span class="more">${more}</span></span>`
+      );
+    };
+    return b2`<div class="season">${row("freeze", "froze", freeze, true)} ${row("thaw", "thawed", breakUp, frozen || !freeze)}</div>`;
+  }
+  // ---- The chart ----
+  makeChart(data) {
+    const day = today(this.hass);
+    if (data.kind === "ice") {
+      return this.iceChart(data, day);
+    }
+    const number = (value, decimals, signed) => this.number(value, decimals, signed);
+    const tip = (pointed) => this.measurementTip(data, pointed);
+    const snow = data.measurement === SNOW_COURSE;
+    if (this.config?.chart === "difference" && !snow) {
+      const unit = differenceIn(data.unit, 0).unit ?? "";
+      return {
+        ...differenceChart(data, day, this.size, number),
+        legend: b2`<span>${this.text("card.difference_legend", { unit })}</span>`,
+        tip
+      };
+    }
+    return {
+      ...averageChart(
+        data,
+        snow ? snowSpan(day) : [addDays(day, -DAYS_BACK), addDays(day, DAYS_AHEAD)],
+        day,
+        this.size,
+        number,
+        snow
+      ),
+      legend: b2`${this.legendKey("", "card.legend_measured")}${this.averageKey(data.years)}`,
+      stops: snow ? data.points.map(([measured]) => measured) : void 0,
+      tip
+    };
+  }
+  iceChart(data, day) {
+    const winter = winterOf(day);
+    const ghost = lastWinter(data, winter, day);
+    const point = (drawn, bearing) => ({
+      day: drawn,
+      value: bearing,
+      color: CLASS_COLORS[bearingClass(bearing, data.limits)]
+    });
+    const [from, to] = winterSpan(winter);
+    const average = [];
+    for (let each = from; each <= to; each = addDays(each, 1)) {
+      const value = averageOn(data.average, each);
+      if (value !== void 0) {
+        average.push([each, value]);
+      }
+    }
+    const { freeze_up: freeze, break_up: breakUp } = data.events;
+    const events = partsOf(this.hass, this.config ?? {}).season ? [
+      { kind: "freeze-average", day: freeze && averageDay(freeze, winter) },
+      { kind: "thaw-average", day: breakUp && averageDay(breakUp, winter) },
+      { kind: "freeze", day: eventIn(freeze, winter) },
+      { kind: "thaw", day: eventIn(breakUp, winter) }
+    ] : [];
+    const shown = winterBearings(data, winter).filter(([measured]) => measured <= day).map(([measured, bearing]) => point(measured, bearing));
+    return {
+      ...winterChart(
+        {
+          winter,
+          today: day,
+          average,
+          measured: shown,
+          ghost: [...ghost].map(([drawn, m2]) => point(drawn, m2.bearing ?? 0)),
+          limits: data.measures_ice ? data.limits : void 0,
+          events
+        },
+        this.size,
+        (value, decimals) => this.number(value, decimals)
+      ),
+      legend: data.measures_ice ? b2`${ghost.size ? this.legendKey("ghost", "card.last_winter") : this.legendKey("", "ice.legend_bearing")}${average.length ? this.averageKey(data.years) : A}` : b2``,
+      stops: ghost.size ? [...ghost.keys()] : shown.map((m2) => m2.day),
+      tip: (pointed) => this.iceTip(data, pointed, ghost.get(pointed)?.day)
+    };
+  }
+  legendKey(kind, key) {
+    return b2`<span><i class="key ${kind}"></i>${this.text(key)}</span>`;
+  }
+  /** The average's years shortened to two digits each: "1996–2025" is 96–25. */
+  averageKey(years) {
+    return b2`<span
+            ><i class="key average"></i>${years ? this.text("card.legend_average", { years: years.replace(/\d{2}(\d{2})/g, "$1") }) : this.text("card.legend_average_plain")}</span
+        >`;
+  }
+  chartPart() {
+    const { chart, hover } = this;
+    const pointed = chart && hover && hover >= chart.frame.from && hover <= addDays(chart.frame.from, chart.frame.days);
+    return b2`<div class="chart">
+            <div
+                class="plot look-plot"
+                tabindex="0"
+                role="img"
+                aria-label=${this.text("tooltip.chart")}
+                @pointerdown=${this.pointAt}
+                @pointermove=${this.pointAt}
+                @pointerleave=${(event) => {
+      if (event.pointerType !== "touch") {
+        this.hover = void 0;
+      }
+    }}
+                @keydown=${this.moveAlong}
+                @blur=${() => this.hover = void 0}
+            >
+                ${chart?.plot ?? A}
+                ${chart && pointed ? b2`<svg width=${this.size.width} height=${this.size.height} aria-hidden="true">
+                              ${w`<line class="hover" x1=${xOf(chart.frame, hover)} x2=${xOf(chart.frame, hover)} y1="0" y2=${this.size.height}></line>`}
+                          </svg>` : A}
+                ${chart ? b2`<div class="look-plate look-legend">${chart.legend}</div>` : A}
+            </div>
+            <div class="axis">
+                ${chart ? axis(chart.frame, today(this.hass), { day: (day) => this.day(day), today: this.text("card.today") }) : A}
+            </div>
+            ${chart && pointed ? this.tip(chart, hover) : A}
+        </div>`;
+  }
+  tip(chart, day) {
+    const x2 = xOf(chart.frame, day);
+    const place = x2 < this.size.width / 2 ? `left: ${(x2 + 12).toFixed(0)}px` : `right: ${(this.size.width - x2 + 12).toFixed(0)}px`;
+    return b2`<div class="look-tip" style="${place}; top: 4px" aria-hidden="true">
+            <b>${this.fullDay(day)}</b>
+            ${chart.tip(day).map((line) => b2`<div>${line}</div>`)}
+        </div>`;
+  }
+  /** The day's values. */
   measurementTip(data, day) {
     const lines = [];
-    const point = data.points.find(([d3]) => d3 === day);
-    const average = averageOn(data.average, day, data.average_back);
-    const unit = data.unit ?? "";
-    const decimals = this.decimals(data);
+    const point = data.points.find(([measured]) => measured === day);
+    const average = averageAt(data, day);
     if (point) {
-      const value = `${this.number(point[1], decimals)} ${unit}`.trim();
-      lines.push(b2`<i class="tip-line measured"></i>${this.text("tooltip.measured", { value })}`);
+      lines.push(b2`<i class="key"></i>${this.text("tooltip.measured", { value: this.withUnit(data, point[1]) })}`);
     }
     if (average !== void 0) {
-      const value = `${this.number(average, decimals)} ${unit}`.trim();
-      lines.push(b2`<i class="tip-line average"></i>${this.text("tooltip.average", { value })}`);
+      lines.push(b2`<i class="key average"></i>${this.text("tooltip.average", { value: this.withUnit(data, average) })}`);
     }
     if (point && average !== void 0) {
-      const shown = differenceIn(data.unit, point[1] - average);
-      const places = shown.unit === "cm" || shown.unit === "mm" ? 0 : decimals;
-      const rounded = Number(shown.value.toFixed(places));
-      const value = `${rounded > 0 ? "+" : ""}${this.number(rounded, places)} ${shown.unit ?? ""}`.trim();
-      lines.push(b2`${this.text("tooltip.difference", { value })}`);
+      const { value, decimals, unit } = this.amount(data, point[1] - average);
+      lines.push(b2`${this.text("tooltip.difference", { value: `${this.number(value, decimals, true)} ${unit}`.trim() })}`);
     }
     return lines;
   }
-  iceTip(data, day, ghost) {
+  /** The day's ice. `last` is the day last winter's measurement was made on, when that is what is drawn. */
+  iceTip(data, day, last) {
     const lines = [];
-    const last = ghost.get(day);
-    const measurement = last ?? data.measurements.find((m2) => m2.day === day);
+    const measurement = data.measurements.find((m2) => m2.day === (last ?? day));
     if (last) {
-      lines.push(b2`<i class="tip-line ghost"></i>${this.text("tooltip.last_winter", { day: this.day(last.day, true) })}`);
+      lines.push(b2`<i class="key ghost"></i>${this.text("tooltip.last_winter", { day: this.fullDay(last) })}`);
     }
     if (measurement && measurement.bearing !== null) {
       const kind = bearingClass(measurement.bearing, data.limits);
-      const text = measurement.weak ? this.text("ice.weak_short") : this.text("tooltip.bearing", { value: this.number(measurement.bearing, 0) });
-      lines.push(b2`<i class="tip-dot" style=${`background: ${CLASS_COLORS[kind]}`}></i>${text}`);
-      lines.push(b2`${this.text(`ice.class.${kind}`)}`);
+      const old = daysBetween(measurement.day, today(this.hass)) > data.max_age;
+      const text = measurement.weak ? this.text(old ? "ice.weak_old" : "ice.weak") : this.text("tooltip.bearing", { value: this.number(measurement.bearing, 0) });
+      lines.push(b2`<i class="dot" style="background: ${CLASS_COLORS[kind]}"></i>${text}`);
+      lines.push(b2`${this.text(`ice.${old ? "class_old" : "class"}.${kind}`)}`);
     }
     const average = averageOn(data.average, day);
     if (average !== void 0 && average >= 0.5) {
-      lines.push(b2`<i class="tip-line average"></i>${this.text("tooltip.average_bearing", { value: this.number(average, 0) })}`);
+      lines.push(b2`<i class="key average"></i>${this.text("tooltip.average", { value: `${this.number(average, 0)} cm` })}`);
     }
     if (data.events.freeze_up?.day === day) {
-      lines.push(b2`${this.text("ice.froze")}`);
+      lines.push(b2`<i class="key freeze"></i>${this.text("ice.froze")}`);
     }
     if (data.events.break_up?.day === day) {
-      lines.push(b2`${this.text("ice.thawed")}`);
+      lines.push(b2`<i class="key thaw"></i>${this.text("ice.thawed")}`);
     }
     return lines;
   }
-  iceLegend(data, winter) {
-    const ghost = lastWinter(data, winter, this.today()).size > 0;
-    return b2`<div class="foot">
-            ${ghost ? b2`<span class="legend"><i class="line ghost"></i>${this.text("ice.last_winter")}</span>` : b2`<span class="legend"><i class="line measured"></i>${this.text("ice.legend_bearing")}</span>`}
-            <span class="legend"><i class="line average"></i>${this.averageLegend(data.years)}</span>
-            <span class="legend"><i class="line freeze"></i>${this.text("ice.froze")}</span>
-            <span class="legend"><i class="line thaw"></i>${this.text("ice.legend_thawed")}</span>
+  // ---- The line ----
+  line(reading) {
+    const label = [reading.title, reading.main, reading.rest?.long, ...reading.sub].filter(Boolean).join(", ");
+    return b2`<div
+            class="look-line look-line-inset look-fit-${this.lineFit.rest}"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            aria-label=${label}
+            title=${label}
+            @click=${this.openWhole}
+            @keydown=${(event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        this.openWhole();
+      }
+    }}
+        >
+            ${this.disc(reading)}
+            <span class="look-line-main">${reading.main}</span>
+            ${lineRest(reading.rest ? [reading.rest] : [], this.lineFit)}
         </div>`;
   }
-  oldLine(data, now) {
-    return now?.old ? b2`<div class="old-line">
-                  <ha-icon icon="mdi:clock-alert-outline"></ha-icon>
-                  <span>${this.text("ice.old", { days: String(data.max_age) })}</span>
-              </div>` : A;
-  }
-  /** The winter's freeze-up and break-up against their averages, or the coming freeze-up and how the last winter went. */
-  seasonRows(data, winter) {
-    const day = this.today();
-    const freeze = data.events.freeze_up;
-    const breakUp = data.events.break_up;
-    if (!freeze && !breakUp) {
-      return A;
-    }
-    const rows = [];
-    const versus = (actual, average) => {
-      if (!average) {
-        return this.day(actual);
-      }
-      const days = daysBetween(average, actual);
-      if (days === 0) {
-        return b2`${this.day(actual)} · ${this.text("card.at_average")}`;
-      }
-      const key = days > 0 ? "ice.later_than_average" : "ice.earlier_than_average";
-      return b2`${this.day(actual)} ·
-                <span class=${days > 0 ? "late" : "early"}>${this.text(key, { days: String(Math.abs(days)) })}</span>`;
-    };
-    const coming = (average) => average ? this.text("ice.on_average_day", { day: this.day(average), when: this.when(daysBetween(day, average)) }) : "\u2013";
-    const froze = eventIn(freeze, winter);
-    if (froze) {
-      rows.push([this.text("ice.froze"), versus(froze, freeze && averageDay(freeze, winter))]);
-      const thawed = eventIn(breakUp, winter);
-      if (thawed) {
-        rows.push([this.text("ice.thawed"), versus(thawed, breakUp && averageDay(breakUp, winter))]);
-      } else if (breakUp) {
-        rows.push([this.text("ice.thaws"), coming(averageDay(breakUp, winter))]);
-      }
-    } else {
-      if (freeze) {
-        rows.push([this.text("ice.freezes"), coming(averageDay(freeze, winter))]);
-      }
-      const lastFroze = eventIn(freeze, winter - 1);
-      const lastThawed = eventIn(breakUp, winter - 1);
-      if (lastFroze || lastThawed) {
-        const relative = (actual, average) => {
-          const days = average ? daysBetween(average, actual) : 0;
-          return days === 0 ? A : b2` <span class=${days > 0 ? "late" : "early"}
-                              >(${this.text(days > 0 ? "ice.late" : "ice.early", { days: String(Math.abs(days)) })})</span
-                          >`;
-        };
-        const lines = [
-          ...lastFroze ? [
-            b2`${this.text("ice.last_winter_froze", { day: this.day(lastFroze) })}${relative(lastFroze, freeze && averageDay(freeze, winter - 1))}`
-          ] : [],
-          ...lastThawed ? [
-            b2`${this.text("ice.last_winter_thawed", { day: this.day(lastThawed) })}${relative(lastThawed, breakUp && averageDay(breakUp, winter - 1))}`
-          ] : []
-        ];
-        lines.forEach((line, index) => rows.push([index === 0 ? this.text("ice.last_winter") : "", line]));
-      }
-    }
-    return b2`<div class="season">
-            ${rows.map(
-      ([key, value]) => b2`<div class="season-key">${key}</div>
-                        <div class="season-value">${value}</div>`
-    )}
-        </div>`;
-  }
-  /** What the ice bears, how old the measurement is, and the station. */
-  iceTop(data, now) {
-    const where = b2`<div class="where one-line">
-            ${data.measures_ice ? this.text("ice.title") : this.text("ice.dates_only")} · ${data.station}
-        </div>`;
-    if (!now) {
-      const last = data.measurements.at(-1)?.day;
-      return b2`<div class="ice-top">
-                <div class="ice-icon neutral"><ha-icon icon="mdi:waves"></ha-icon></div>
-                <div class="titles">
-                    ${where}
-                    <div class="big one-line">${this.text("ice.no_ice")}</div>
-                    <div class="sub one-line">${last ? this.text("ice.last", { day: this.day(last, true) }) : this.text("ice.never")}</div>
-                </div>
-            </div>`;
-    }
-    const color = this.classColor(now);
-    return b2`<div class="ice-top">
-            <div class="ice-icon" style=${this.chipStyle(color)}><ha-icon .icon=${CLASS_ICONS[now.bearingClass]}></ha-icon></div>
-            <div class="titles">
-                ${where}
-                <div class="big one-line">${this.text(`ice.class.${now.bearingClass}`)}</div>
-                <div class="sub one-line">
-                    ${now.measurement.weak ? this.text("ice.weak") : this.text("ice.bearing", { value: this.number(now.bearing, 0) })}
-                </div>
-            </div>
-            <div class="value">
-                <div class="date">${this.day(now.measurement.day)}</div>
-                <span class="chip ${now.old ? "old" : ""}">${this.age(now.age)}</span>
-            </div>
-        </div>`;
-  }
-  layers(now) {
-    const m2 = now?.measurement;
-    if (!m2 || m2.weak || m2.clear === null) {
-      return A;
-    }
-    const snow = m2.snow_on_ice ?? 0;
-    const snowIce = m2.snow_ice ?? 0;
-    const total = snow + snowIce + m2.clear || 1;
-    const share = (value) => `width: ${value / total * 100}%`;
-    return b2`<div class="layers">
-                <div class="layer snow" style=${share(snow)}></div>
-                <div class="layer snow-ice" style=${share(snowIce)}></div>
-                <div class="layer clear-ice" style=${share(m2.clear)}></div>
-            </div>
-            <div class="layer-labels">
-                <span><i class="snow"></i>${this.text("ice.snow_on_ice", { value: this.number(snow, 0) })}</span>
-                <span><i class="snow-ice"></i>${this.text("ice.snow_ice", { value: this.number(snowIce, 0) })}</span>
-                <span><i class="clear-ice"></i>${this.text("ice.clear_ice", { value: this.number(m2.clear, 0) })}</span>
-                ${m2.total !== null ? b2`<span>${this.text("ice.total_long", { value: this.number(m2.total, 0) })}</span>` : A}
-            </div>`;
-  }
-  iceRow(data, now, winter) {
-    if (!now) {
-      const freeze = data.events.freeze_up;
-      const average = freeze ? averageDay(freeze, winter) : void 0;
-      const coming = average && average >= this.today() ? average : void 0;
-      return b2`<div class="row">
-                <div class="row-icon neutral"><ha-icon icon="mdi:waves"></ha-icon></div>
-                <div class="row-titles">
-                    <div class="one-line">${data.measures_ice ? this.text("ice.no_ice") : this.text("ice.dates_only")}</div>
-                    <div class="one-line sub">${data.station}</div>
-                </div>
-                <div class="spacer"></div>
-                ${coming ? b2`<div class="row-value">
-                              <div class="small">${this.text("ice.freezes_short", { day: this.day(coming) })}</div>
-                              <span class="chip neutral">${this.when(daysBetween(this.today(), coming))}</span>
-                          </div>` : A}
-            </div>`;
-    }
-    const color = this.classColor(now);
-    return b2`<div class="row">
-            <div class="row-icon" style=${this.chipStyle(color)}><ha-icon .icon=${CLASS_ICONS[now.bearingClass]}></ha-icon></div>
-            <div class="row-titles">
-                <div class="one-line">${this.text(`ice.class.${now.bearingClass}`)}</div>
-                <div class="one-line sub">
-                    ${now.measurement.weak ? this.text("ice.weak_short") : `${this.number(now.bearing, 0)} cm`} · ${data.station}
-                </div>
-            </div>
-            <div class="spacer"></div>
-            <div class="row-value">
-                <div class="small">${this.day(now.measurement.day)}</div>
-                <span class="chip ${now.old ? "old" : ""}">${this.age(now.age)}</span>
-            </div>
-        </div>`;
+  stopFollowing() {
+    this.dialogResizes?.disconnect();
+    window.removeEventListener("resize", this.place);
+    window.removeEventListener("scroll", this.place, true);
   }
   // ---- Texts and numbers ----
-  /** The average's line in a legend, with its years shortened to two digits each: "1996–2025" is 96–25. */
-  averageLegend(years) {
-    return years ? this.text("card.legend_average", { years: years.replace(/\d{2}(\d{2})/g, "$1") }) : this.text("card.legend_average_plain");
+  ago(days) {
+    return days === 0 ? this.text("card.today") : this.days("ice.days_ago", days);
   }
-  chipStyle(color) {
-    return `background: color-mix(in srgb, ${color} 22%, transparent); color: ${color}`;
+  days(key, days) {
+    return this.text(days === 1 ? `${key}_one` : key, { days: String(days) });
   }
-  age(days) {
-    return days === 0 ? this.text("ice.measured_today") : this.text("ice.days_ago", { days: String(days) });
+  until(days) {
+    return days > 0 ? this.days("ice.in_days", days) : this.ago(-days);
   }
-  when(days) {
-    if (days === 0) {
-      return this.text("card.today");
-    }
-    return days > 0 ? this.text("ice.in_days", { days: String(days) }) : this.text("ice.days_ago", { days: String(-days) });
+  number(value, decimals, signed = false) {
+    return formatNumber(this.hass, value, decimals, signed);
   }
-  today() {
-    return today(this.hass);
+  day(day) {
+    return formatDay(this.hass, day);
   }
-  formats() {
-    return { number: (value, decimals) => this.number(value, decimals), day: (day) => this.day(day), text: (key) => this.text(key) };
+  fullDay(day) {
+    return formatFullDay(this.hass, day);
   }
-  number(value, decimals) {
-    return new Intl.NumberFormat(numberLocale(this.hass, this.language()), {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
-      useGrouping: this.hass?.locale?.number_format !== "none"
-    }).format(value);
-  }
-  /** A day as its day and month, with the year when asked for. */
-  day(day, year = false) {
-    return new Intl.DateTimeFormat(this.language(), {
-      day: "numeric",
-      month: "numeric",
-      year: year ? "numeric" : void 0,
-      timeZone: "UTC"
-    }).format(/* @__PURE__ */ new Date(`${day}T00:00:00Z`));
-  }
-  message(text) {
-    return b2`<ha-card><div class="card message">${text}</div></ha-card>`;
-  }
-  text(key, replacements = {}) {
-    let text = translate(this.language(), key);
-    for (const [name, value] of Object.entries(replacements)) {
-      text = text.replaceAll(`{${name}}`, value);
-    }
-    return text;
-  }
-  language() {
-    return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
-  }
-  static get styles() {
-    return i`
-            /* As tall as a sections view's grid rows make its cell, which a card held by them fills. */
-            :host {
-                display: block;
-                height: 100%;
-                position: relative;
-                --syke-measured-color: var(--orange-color, #ff9800);
-                --syke-average-color: var(--info-color, #039be5);
-                --syke-freeze-color: var(--cyan-color, #00bcd4);
-                --syke-thaw-color: var(--green-color, #4caf50);
-                --syke-old: var(--syke-old-color, var(--warning-color, #ff9800));
-            }
-            ha-card {
-                height: 100%;
-                overflow: hidden;
-                transition: none;
-                box-sizing: border-box;
-            }
-            .card,
-            .measured-copy {
-                display: flex;
-                flex-direction: column;
-                gap: 0;
-                box-sizing: border-box;
-                padding: 16px;
-                height: 100%;
-            }
-            .measured-copy {
-                height: auto;
-            }
-            /* 9 px above and below a 36 px row, with ha-card's border, is one row of a sections view. */
-            .card.row-card,
-            .measured-copy.row-card {
-                padding: 9px 16px;
-            }
-            ha-card.centred .card {
-                justify-content: center;
-            }
-            .measurer {
-                position: absolute;
-                top: 0;
-                left: 0;
-                visibility: hidden;
-                pointer-events: none;
-                contain: layout paint;
-            }
-            .message {
-                color: var(--secondary-text-color);
-            }
-            .one-line {
-                overflow-wrap: anywhere;
-            }
-            .held .one-line {
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                overflow-wrap: normal;
-            }
-
-            .header,
-            .ice-top {
-                display: flex;
-                align-items: flex-start;
-                gap: 12px;
-            }
-            .titles {
-                flex: 1;
-                min-width: 0;
-            }
-            .name {
-                font-size: 16px;
-                font-weight: 500;
-                line-height: 22px;
-            }
-            .sub,
-            .where {
-                font-size: 12.5px;
-                color: var(--secondary-text-color);
-                line-height: 17px;
-            }
-            .old {
-                color: var(--syke-old);
-            }
-            .value {
-                text-align: end;
-                flex: none;
-            }
-            .number {
-                font-size: 24px;
-                line-height: 28px;
-                white-space: nowrap;
-            }
-            .unit {
-                font-size: 14px;
-                color: var(--secondary-text-color);
-            }
-            .chip {
-                display: inline-flex;
-                align-items: center;
-                gap: 4px;
-                font-size: 12px;
-                line-height: 18px;
-                padding: 0 8px;
-                border-radius: 9px;
-                white-space: nowrap;
-                background: color-mix(in srgb, var(--syke-average-color) 18%, transparent);
-                color: var(--syke-average-color);
-            }
-            .chip.above {
-                background: color-mix(in srgb, var(--syke-measured-color) 18%, transparent);
-                color: var(--syke-measured-color);
-            }
-            .chip.neutral {
-                background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
-                color: var(--secondary-text-color);
-            }
-            .chip.old {
-                background: color-mix(in srgb, var(--syke-old) 20%, transparent);
-                color: var(--syke-old);
-            }
-            .chip ha-icon {
-                --mdc-icon-size: 14px;
-            }
-
-            /* The gaps above the chart and the foot grow by --syke-gap with a chart given more than its own height. */
-            .chart-room {
-                position: relative;
-                margin-top: calc(10px + var(--syke-gap, 0px));
-                flex: none;
-            }
-            svg {
-                display: block;
-                overflow: visible;
-            }
-            svg text {
-                fill: var(--secondary-text-color);
-                font-size: 11px;
-                font-family: inherit;
-            }
-            .grid {
-                stroke: var(--divider-color);
-                stroke-width: 0.6;
-            }
-            .zero {
-                stroke: var(--divider-color);
-                stroke-width: 1.2;
-            }
-            .future {
-                fill: color-mix(in srgb, var(--syke-average-color) 7%, transparent);
-            }
-            .average {
-                fill: none;
-                stroke: var(--syke-average-color);
-                stroke-width: 1.5;
-                stroke-dasharray: 5 4;
-            }
-            .average-area {
-                fill: var(--syke-average-color);
-                opacity: 0.08;
-            }
-            .measured {
-                fill: none;
-                stroke: var(--syke-measured-color);
-                stroke-width: 2;
-            }
-            .last {
-                fill: var(--syke-measured-color);
-            }
-            .today {
-                stroke: var(--secondary-text-color);
-                stroke-dasharray: 2 3;
-            }
-            .bar-above {
-                fill: var(--syke-measured-color);
-            }
-            .bar-below {
-                fill: var(--syke-average-color);
-            }
-            /* Dots of 2 px with gaps of 2, as the legend's dotted 2 px line draws them. */
-            .ghost {
-                fill: none;
-                stroke: var(--secondary-text-color);
-                stroke-width: 2;
-                stroke-dasharray: 2 2;
-                opacity: 0.6;
-            }
-            .point {
-                stroke: var(--card-background-color, var(--ha-card-background, #fff));
-                stroke-width: 1.5;
-            }
-            .limit {
-                stroke-opacity: 0.55;
-                stroke-dasharray: 2 3;
-            }
-            .freeze,
-            .freeze-average {
-                stroke: var(--syke-freeze-color);
-                stroke-width: 1.3;
-            }
-            .thaw,
-            .thaw-average {
-                stroke: var(--syke-thaw-color);
-                stroke-width: 1.3;
-            }
-            .freeze-average,
-            .thaw-average {
-                stroke-dasharray: 4 3;
-            }
-            .freeze-average-label {
-                fill: var(--syke-freeze-color);
-            }
-            .thaw-average-label {
-                fill: var(--syke-thaw-color);
-            }
-            .chart-room:focus-visible {
-                outline: 2px solid var(--primary-color);
-                outline-offset: 2px;
-                border-radius: 4px;
-            }
-            .pointer {
-                position: absolute;
-                top: 16px;
-                bottom: 18px;
-                width: 0;
-                border-left: 1px solid var(--primary-text-color);
-                opacity: 0.5;
-                pointer-events: none;
-            }
-            .tip {
-                position: absolute;
-                top: 14px;
-                padding: 6px 8px;
-                border-radius: 6px;
-                background: var(--card-background-color, var(--ha-card-background, #fff));
-                border: 1px solid var(--divider-color);
-                box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
-                font-size: 12px;
-                line-height: 17px;
-                white-space: nowrap;
-                pointer-events: none;
-                z-index: 1;
-            }
-            .tip-day {
-                font-weight: 500;
-            }
-            .tip .tip-line {
-                display: inline-block;
-                width: 12px;
-                border-top: 2px solid;
-                vertical-align: middle;
-                margin-inline-end: 5px;
-            }
-            .tip-line.measured {
-                border-color: var(--syke-measured-color);
-            }
-            /* As specific as the legend's own line rule, which comes later and would otherwise make it solid. */
-            .legend .line.ghost,
-            .tip .tip-line.ghost {
-                border-color: var(--secondary-text-color);
-                border-top-style: dotted;
-                opacity: 0.7;
-            }
-            .tip-line.average {
-                border-color: var(--syke-average-color);
-                border-top-style: dashed;
-            }
-            .tip-dot {
-                display: inline-block;
-                width: 8px;
-                height: 8px;
-                border-radius: 50%;
-                margin-inline-end: 6px;
-            }
-            .limit-icon {
-                position: absolute;
-                --mdc-icon-size: 12px;
-                width: 12px;
-                height: 12px;
-                display: flex;
-            }
-
-            .foot {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 2px 14px;
-                font-size: 12px;
-                color: var(--secondary-text-color);
-                margin-top: calc(6px + var(--syke-gap, 0px));
-                line-height: 17px;
-            }
-            .held .foot {
-                flex-wrap: nowrap;
-                overflow: hidden;
-                white-space: nowrap;
-            }
-            .ahead {
-                flex: 1;
-                text-align: end;
-            }
-            .legend .line {
-                display: inline-block;
-                width: 14px;
-                border-top: 2px solid;
-                vertical-align: middle;
-                margin-inline-end: 4px;
-            }
-            .line.measured {
-                border-color: var(--syke-measured-color);
-            }
-            .line.average {
-                border-color: var(--syke-average-color);
-                border-top-style: dashed;
-            }
-            .line.freeze {
-                border-color: var(--syke-freeze-color);
-            }
-            .line.thaw {
-                border-color: var(--syke-thaw-color);
-            }
-
-            .ice-icon,
-            .row-icon {
-                flex: none;
-                display: grid;
-                place-items: center;
-                border-radius: 50%;
-            }
-            .ice-icon {
-                width: 48px;
-                height: 48px;
-                --mdc-icon-size: 26px;
-            }
-            .neutral {
-                background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
-                color: var(--secondary-text-color);
-            }
-            .big {
-                font-size: 18px;
-                font-weight: 500;
-                line-height: 24px;
-            }
-            .date,
-            .small {
-                font-size: 13px;
-                color: var(--secondary-text-color);
-                line-height: 18px;
-            }
-            .gauge-room {
-                margin-top: 14px;
-            }
-            .zone {
-                opacity: 0.28;
-            }
-            .gauge-average {
-                stroke: var(--syke-average-color);
-                stroke-width: 2;
-                stroke-dasharray: 3 2;
-            }
-            .gauge-average-label {
-                fill: var(--syke-average-color);
-            }
-            .gauge-value {
-                fill: var(--primary-text-color);
-                font-weight: 500;
-            }
-            .layers {
-                display: flex;
-                height: 10px;
-                border-radius: 3px;
-                overflow: hidden;
-                margin-top: 4px;
-            }
-            .snow {
-                background: var(--syke-snow-color, #e5e9f0);
-            }
-            .snow-ice {
-                background: var(--syke-snow-ice-color, #9aa5b8);
-            }
-            .clear-ice {
-                background: var(--syke-clear-ice-color, #5e81ac);
-            }
-            .layer-labels {
-                display: flex;
-                flex-wrap: wrap;
-                gap: 2px 12px;
-                font-size: 12px;
-                color: var(--secondary-text-color);
-                margin-top: 4px;
-            }
-            .layer-labels i {
-                display: inline-block;
-                width: 9px;
-                height: 9px;
-                border-radius: 2px;
-                margin-inline-end: 4px;
-                vertical-align: -1px;
-            }
-            .old-line {
-                display: flex;
-                gap: 6px;
-                margin-top: 10px;
-                font-size: 12.5px;
-                color: var(--syke-old);
-                --mdc-icon-size: 16px;
-            }
-            .season {
-                display: grid;
-                grid-template-columns: auto 1fr;
-                gap: 3px 10px;
-                font-size: 13px;
-                margin-top: 12px;
-                padding-top: 10px;
-                border-top: 1px solid var(--divider-color);
-            }
-            .season-key {
-                color: var(--secondary-text-color);
-            }
-            .late {
-                color: var(--syke-measured-color);
-            }
-            .early {
-                color: var(--syke-average-color);
-            }
-
-            .row {
-                display: flex;
-                align-items: center;
-                gap: 10px;
-                min-height: 36px;
-            }
-            .row-icon {
-                width: 36px;
-                height: 36px;
-                --mdc-icon-size: 20px;
-                background: color-mix(in srgb, var(--syke-average-color) 14%, transparent);
-                color: var(--syke-average-color);
-            }
-            .row-titles {
-                flex: 0 1 auto;
-                min-width: 0;
-            }
-            .row-titles .one-line {
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
-                line-height: 20px;
-                font-weight: 500;
-            }
-            .row-titles .sub {
-                font-weight: 400;
-                line-height: 16px;
-            }
-            .spacer {
-                flex: 1;
-            }
-            .spark-room {
-                margin-top: 8px;
-            }
-            .spark-room svg {
-                width: 100%;
-            }
-            .row-value {
-                flex: none;
-                display: flex;
-                flex-direction: column;
-                align-items: flex-end;
-            }
-            /* A flex pair of a fixed height, as the unit's smaller font, set on the same baseline, would otherwise grow the line past 20 px. */
-            .row-value .number {
-                display: flex;
-                align-items: baseline;
-                gap: 3px;
-                height: 20px;
-                font-size: 17px;
-                line-height: 20px;
-            }
-            .row-value .unit {
-                font-size: 12px;
-            }
-            .row-value .chip {
-                line-height: 16px;
-            }
-        `;
+  text(key, replacements) {
+    return translate(languageOf(this.hass), key, replacements);
   }
 };
+SykeHydrologyCard.styles = styles;
 __decorateClass([
   n4({ attribute: false })
 ], SykeHydrologyCard.prototype, "hass", 2);
@@ -2697,28 +3135,16 @@ __decorateClass([
 ], SykeHydrologyCard.prototype, "error", 2);
 __decorateClass([
   r5()
-], SykeHydrologyCard.prototype, "form", 2);
+], SykeHydrologyCard.prototype, "hover", 2);
 __decorateClass([
   r5()
-], SykeHydrologyCard.prototype, "chartHeight", 2);
+], SykeHydrologyCard.prototype, "size", 2);
 __decorateClass([
   r5()
-], SykeHydrologyCard.prototype, "gap", 2);
+], SykeHydrologyCard.prototype, "lineFit", 2);
 __decorateClass([
   r5()
-], SykeHydrologyCard.prototype, "width", 2);
-__decorateClass([
-  r5()
-], SykeHydrologyCard.prototype, "filled", 2);
-__decorateClass([
-  r5()
-], SykeHydrologyCard.prototype, "spare", 2);
-__decorateClass([
-  r5()
-], SykeHydrologyCard.prototype, "held", 2);
-__decorateClass([
-  r5()
-], SykeHydrologyCard.prototype, "pointed", 2);
+], SykeHydrologyCard.prototype, "failures", 2);
 function nearest(days, day) {
   const near = days.filter((each) => Math.abs(daysBetween(each, day)) <= 5);
   near.sort((a3, b3) => Math.abs(daysBetween(a3, day)) - Math.abs(daysBetween(b3, day)));
@@ -2727,13 +3153,14 @@ function nearest(days, day) {
 function stepDay(pointed, direction, frame, stops) {
   const last = addDays(frame.from, frame.days);
   if (stops) {
-    if (!stops.length) {
+    const inFrame = stops.filter((day) => day >= frame.from && day <= last).sort();
+    if (!inFrame.length) {
       return pointed;
     }
     if (pointed === void 0) {
-      return direction > 0 ? stops[0] : stops[stops.length - 1];
+      return direction > 0 ? inFrame[0] : inFrame.at(-1);
     }
-    const next2 = direction > 0 ? stops.find((day) => day > pointed) : stops.filter((day) => day < pointed).at(-1);
+    const next2 = direction > 0 ? inFrame.find((day) => day > pointed) : inFrame.filter((day) => day < pointed).at(-1);
     return next2 ?? pointed;
   }
   if (pointed === void 0) {
@@ -2741,9 +3168,6 @@ function stepDay(pointed, direction, frame, stops) {
   }
   const next = addDays(pointed, direction);
   return next < frame.from || next > last ? pointed : next;
-}
-function px(value) {
-  return Number.parseFloat(value) || 0;
 }
 if (!customElements.get("syke-hydrology-card")) {
   console.info(

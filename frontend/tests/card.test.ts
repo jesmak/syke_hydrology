@@ -1,13 +1,14 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { cardEntities } from "../src/editor";
 import type { HomeAssistant } from "../src/hass";
+import { cardEntities, partsOf } from "../src/sensors";
 import type { SykeHydrologyCard } from "../src/syke-hydrology-card";
 import type { IceData, MeasurementData } from "../src/types";
 
 const LEVEL = "sensor.esimerkkijarvi_laituri_water_level";
 const BEARS = "sensor.esimerkkijarvi_laituri_ice_bears";
 const MEASURED = "sensor.esimerkkijarvi_laituri_ice_measured";
+const FREEZE = "sensor.esimerkkijarvi_laituri_freeze_up";
 
 const MEASUREMENT: MeasurementData = {
     kind: "measurement",
@@ -45,21 +46,27 @@ function hass(data: object | Error): HomeAssistant {
         language: "fi",
         locale: { language: "fi", number_format: "language" },
         config: { time_zone: "Europe/Helsinki" },
-        states: { [LEVEL]: state(LEVEL, "75.79"), [BEARS]: state(BEARS, "unavailable"), [MEASURED]: state(MEASURED, "2026-02-09") },
+        states: {
+            [LEVEL]: state(LEVEL, "75.79"),
+            [BEARS]: state(BEARS, "unavailable"),
+            [MEASURED]: state(MEASURED, "2026-02-09"),
+            [FREEZE]: state(FREEZE, "2026-01-01"),
+        },
         entities: {
+            [BEARS]: { entity_id: BEARS, platform: "syke_hydrology", translation_key: "ice_bearing_class", device_id: "laituri" },
+            [FREEZE]: { entity_id: FREEZE, platform: "syke_hydrology", translation_key: "freeze_up", device_id: "laituri" },
+            [MEASURED]: { entity_id: MEASURED, platform: "syke_hydrology", translation_key: "ice_measured", device_id: "laituri" },
+            "sensor.esimerkkijarvi_laituri_water_level_long_term_average": {
+                entity_id: "sensor.esimerkkijarvi_laituri_water_level_long_term_average",
+                platform: "syke_hydrology",
+                translation_key: "water_level_average",
+            },
             [LEVEL]: {
                 entity_id: LEVEL,
                 platform: "syke_hydrology",
                 translation_key: "water_level",
                 display_precision: 2,
                 device_id: "laituri",
-            },
-            [BEARS]: { entity_id: BEARS, platform: "syke_hydrology", translation_key: "ice_bearing_class", device_id: "laituri" },
-            [MEASURED]: { entity_id: MEASURED, platform: "syke_hydrology", translation_key: "ice_measured", device_id: "laituri" },
-            "sensor.esimerkkijarvi_laituri_water_level_long_term_average": {
-                entity_id: "sensor.esimerkkijarvi_laituri_water_level_long_term_average",
-                platform: "syke_hydrology",
-                translation_key: "water_level_average",
             },
         },
         formatEntityName: () => "Vedenkorkeus",
@@ -78,18 +85,28 @@ async function card(entity: string, data: object | Error, config: Record<string,
     element.hass = hass(data);
     document.body.append(element);
     await element.updateComplete;
-    // The fetch resolves, and the card draws what came at the width it would measure, as happy-dom lays nothing out.
+    // The fetch resolves, the card draws what came, measures its plot and draws the chart in it.
     await new Promise((resolve) => setTimeout(resolve, 0));
-    (element as unknown as { width: number }).width = 360;
     await element.updateComplete;
     return element;
 }
 
-interface IceTips {
-    iceTip(data: IceData, day: string, ghost: Map<string, IceData["measurements"][number]>): unknown[];
+function textOf(element: Element, selector?: string): string {
+    const part = selector ? element.shadowRoot?.querySelector(selector) : element.shadowRoot;
+    return part?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+/** What the tooltip says of the day. */
+async function tipOf(element: SykeHydrologyCard, day: string): Promise<string[]> {
+    (element as unknown as { hover: string }).hover = day;
+    await element.updateComplete;
+    return [...(element.shadowRoot?.querySelectorAll(".look-tip > div") ?? [])].map((line) => line.textContent?.trim() ?? "");
 }
 
 beforeAll(async () => {
+    // happy-dom lays nothing out, so every element would be 0 px wide and have no chart.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(360);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(180);
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-11-11T10:00:00Z"));
@@ -101,22 +118,51 @@ afterEach(() => {
 });
 
 describe("the configuration", () => {
-    it("needs a sensor, a known chart and valid heights", () => {
-        const element = document.createElement("syke-hydrology-card");
-        expect(() => element.setConfig({ type: "custom:syke-hydrology-card", entity: "" })).toThrow();
-        expect(() => element.setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, chart: "pie" as "average" })).toThrow();
-        expect(() => element.setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, height_mode: "fixed", height: -5 })).toThrow();
-        expect(() => element.setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, chart: "difference" })).not.toThrow();
+    const set = (config: Record<string, unknown>) => () =>
+        document.createElement("syke-hydrology-card").setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, ...config });
+
+    it("needs a sensor and known values", () => {
+        expect(set({ entity: "" })).toThrow();
+        expect(set({ chart: "pie" })).toThrow();
+        expect(set({ layout: "tiny" })).toThrow();
+        expect(set({ chart_rows: 1 })).toThrow();
+        expect(set({ height: -5 })).toThrow();
+        expect(set({ chart: "difference", layout: "line", chart_rows: 2, height: 300 })).not.toThrow();
     });
 
-    it("fits one row of a sections view at least", () => {
-        const element = document.createElement("syke-hydrology-card");
-        element.setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL });
-        expect(element.getGridOptions()).toMatchObject({ rows: "auto", min_rows: 1 });
+    it("names the options that are gone", () => {
+        expect(set({ height_mode: "max", max_height: 300 })).toThrow(/height_mode, max_height/);
+        expect(set({ row_step: "half" })).toThrow(/row_step/);
     });
 
     it("offers the water level first in the picker, never an average", () => {
-        expect(cardEntities(hass(MEASUREMENT))).toEqual([LEVEL, BEARS, MEASURED]);
+        expect(cardEntities(hass(MEASUREMENT))).toEqual([LEVEL, BEARS, FREEZE, MEASURED]);
+    });
+});
+
+describe("the height", () => {
+    const rows = (entity: string, config: Record<string, unknown> = {}) => {
+        const element = document.createElement("syke-hydrology-card");
+        element.hass = hass(MEASUREMENT);
+        element.setConfig({ type: "custom:syke-hydrology-card", entity, ...config });
+        return element.getGridOptions().rows;
+    };
+
+    it("is the same for a measurement and the ice with everything shown", () => {
+        expect(rows(LEVEL)).toBe(6);
+        expect(rows(BEARS)).toBe(6);
+    });
+
+    it("follows from what is shown", () => {
+        expect(rows(LEVEL, { layout: "line" })).toBe(1);
+        expect(rows(LEVEL, { chart_rows: 4 })).toBe(7);
+        expect(rows(LEVEL, { chart_rows: 2, show_tiles: false })).toBe(4);
+        expect(rows(BEARS, { show_layers: false, show_season: false })).toBe(5);
+    });
+
+    it("rounds a height in pixels up to whole rows in a sections view, and never goes under the parts", () => {
+        expect(rows(LEVEL, { height: 400 })).toBe(7);
+        expect(rows(LEVEL, { height: 100 })).toBe(6);
     });
 });
 
@@ -124,60 +170,160 @@ describe("a measurement", () => {
     it("asks the integration for its data and tells its value against the average", async () => {
         const element = await card(LEVEL, MEASUREMENT);
         expect(element.hass?.callWS).toHaveBeenCalledWith({ type: "syke_hydrology/card", entity_id: LEVEL });
-        const text = element.shadowRoot?.textContent?.replace(/\s+/g, " ") ?? "";
-        expect(text).toContain("Vedenkorkeus");
-        expect(text).toContain("75,79");
-        expect(text).toContain("17 cm alle ka.");
-        expect(text).toContain("mitattu 10.11.");
+        expect(textOf(element, ".look-title")).toBe("Vedenkorkeus");
+        expect(textOf(element, ".reading")).toBe("75,79 m");
+        expect(textOf(element, ".look-sub")).toBe("Esimerkkijärvi, Laituri · 10.11. 17 cm alle ka.");
+    });
+
+    it("has tiles of the average, the week and the year before, with a dash for one that wasn't measured", async () => {
+        const element = await card(LEVEL, {
+            ...MEASUREMENT,
+            points: [
+                ["2025-11-10", 75.6],
+                ["2026-11-03", 75.7],
+                ["2026-11-10", 75.79],
+            ],
+        });
+        expect(textOf(element, ".tiles")).toBe("Keskiarvo 75,96 m Muutos 7 vrk +9 cm Vuosi sitten 75,60 m");
+        const sparse = await card(LEVEL, MEASUREMENT);
+        expect(textOf(sparse, ".tiles")).toBe("Keskiarvo 75,96 m Muutos 7 vrk – cm Vuosi sitten – m");
+    });
+
+    it("measured now and then has the measurement before and the average winter's peak instead", async () => {
+        const snow: MeasurementData = {
+            ...MEASUREMENT,
+            measurement: "snow_water_equivalent",
+            unit: "mm",
+            points: [["2026-03-16", 29.55]],
+            average: { "03-12": 115.2, "11-10": 3, "11-12": 5 },
+        };
+        const element = await card(LEVEL, snow);
+        expect(textOf(element, ".reading")).toContain("–");
+        expect(textOf(element, ".look-sub")).toBe("Esimerkkijärvi, Laituri · mitattu 16.3.2026");
+        // The average has no value on the 11th, so it is read from the line between its days.
+        expect(textOf(element, ".tiles")).toMatch(/^Keskiarvo 4,00 mm Ed\. mittaus 29,55 mm Huippu 12\.3\. 115,20 mm$/);
     });
 
     it("has a tooltip of the day's measurement, average and difference", async () => {
-        const element = await card(LEVEL, MEASUREMENT);
-        const tip = (element as unknown as { measurementTip(data: MeasurementData, day: string): unknown[] }).measurementTip(
-            MEASUREMENT,
-            "2026-11-10",
-        );
-        const texts = tip.map((line) => String((line as { values: unknown[] }).values.at(-1)));
-        expect(texts).toEqual(["Mitattu 75,79 m", "Keskiarvo 75,96 m", "Ero keskiarvoon −17 cm"]);
+        expect(await tipOf(await card(LEVEL, MEASUREMENT), "2026-11-10")).toEqual([
+            "Mitattu 75,79 m",
+            "Keskiarvo 75,96 m",
+            "Ero keskiarvoon −17 cm",
+        ]);
     });
 
     it("says so when the integration can't draw the sensor", async () => {
         const element = await card(LEVEL, Object.assign(new Error("no"), { code: "not_supported" }));
-        expect(element.shadowRoot?.textContent).toContain(`Kortti ei piirrä anturia ${LEVEL}`);
+        expect(textOf(element)).toContain(`Kortti ei piirrä anturia ${LEVEL}`);
     });
 
     it("says so when the sensor isn't there", async () => {
-        const element = await card("sensor.not_there", MEASUREMENT);
-        expect(element.shadowRoot?.textContent).toContain("Anturia sensor.not_there ei löydy");
+        expect(textOf(await card("sensor.not_there", MEASUREMENT))).toContain("Anturia sensor.not_there ei löydy");
+    });
+
+    it("on one row is the value and its difference", async () => {
+        const element = await card(LEVEL, MEASUREMENT, { layout: "line" });
+        expect(textOf(element, ".look-line-main")).toBe("75,79 m");
+        expect(textOf(element, ".look-rest-long")).toBe("17 cm alle ka.");
     });
 });
 
 describe("the ice", () => {
+    const measured = (day: string, weak = false): IceData => ({
+        ...ICE,
+        measurements: [{ ...ICE.measurements[0], day, weak, ...(weak ? { total: null, clear: null, snow_ice: null, bearing: 0 } : {}) }],
+    });
+
     it("in autumn tells there is no ice, when it was last measured and when it freezes on average", async () => {
         const element = await card(BEARS, ICE);
-        const text = element.shadowRoot?.textContent?.replace(/\s+/g, " ") ?? "";
-        expect(text).toContain("Jää · talvi 2026–27");
-        expect(text).toContain("Esimerkkijärvi, Laituri · mitattu 9.2.2026");
-        expect(text).toContain("Ei jäätä");
-        expect(text).toContain("keskimäärin 22.12., 41 vrk päästä");
+        expect(textOf(element, ".look-header")).toBe("Jää Ei jäätä");
+        expect(textOf(element, ".look-sub")).toBe("Esimerkkijärvi, Laituri · mitattu 9.2.2026");
+        expect(textOf(element, ".season")).toContain("Jäätyy ka.22.12. · 41 vrk päästä, viimeksi 1.1.");
+        expect(textOf(element, ".layers")).toBe("Lunta –Kohvaa –Teräsjäätä –");
+    });
+
+    it("tells what it bears and its layers", async () => {
+        const element = await card(BEARS, measured("2026-11-09"));
+        expect(textOf(element, ".look-title")).toBe("Kantaa auton");
+        expect(textOf(element, ".look-sub")).toBe("Esimerkkijärvi, Laituri · 9.11., 2 vrk sitten");
+        expect(textOf(element, ".layers")).toBe("Lunta 13 cmKohvaa 4 cmTeräsjäätä 21 cm");
+    });
+
+    it("tells an old measurement in the past tense, and that the ice may have weakened", async () => {
+        const element = await card(BEARS, measured("2026-10-25"));
+        expect(textOf(element, ".look-title")).toBe("Kantoi auton");
+        expect(textOf(element, ".look-sub.old")).toBe("Mitattu 17 vrk sitten, voi olla heikentynyt");
+    });
+
+    it("still tells what it bears under a title of the user's own, and the warning before what it bore", async () => {
+        const fresh = await card(BEARS, measured("2026-11-09"), { title: "Mökkiranta" });
+        expect(textOf(fresh, ".look-title")).toBe("Mökkiranta");
+        expect(textOf(fresh, ".look-sub")).toBe("Kantaa auton · 9.11., 2 vrk sitten");
+        const old = await card(BEARS, measured("2026-10-25", true), { title: " " });
+        expect(textOf(old, ".look-title")).toBe("");
+        expect(textOf(old, ".look-sub")).toBe("Mitattu 17 vrk sitten, voi olla heikentynyt · Oli heikkoa jäätä");
     });
 
     it("has a tooltip of a measurement's bearing and what it bears", async () => {
-        const element = await card(BEARS, ICE);
-        const tip = (element as unknown as IceTips).iceTip(ICE, "2026-02-09", new Map());
-        const texts = tip.map((line) => String((line as { values: unknown[] }).values.at(-1)));
-        expect(texts).toEqual(["Kantava paksuus 23 cm", "Kantaa auton", "Keskiarvo 22 cm"]);
+        expect(await tipOf(await card(BEARS, measured("2026-11-09")), "2026-11-09")).toEqual(["Kantava paksuus 23 cm", "Kantaa auton"]);
     });
 
     it("names last winter's line, drawn a year on, in the legend and in its tooltip", async () => {
         const element = await card(BEARS, ICE);
-        const legend = element.shadowRoot?.querySelector(".foot")?.textContent?.replace(/\s+/g, " ") ?? "";
-        expect(legend).toContain("Viime talvi");
-        expect(legend).not.toContain("Kantavuus");
-        const ghost = new Map([["2027-02-09", ICE.measurements[0]]]);
-        const tip = (element as unknown as IceTips).iceTip(ICE, "2027-02-09", ghost);
-        const texts = tip.map((line) => String((line as { values: unknown[] }).values.at(-1)));
-        expect(texts.slice(0, 3)).toEqual(["Viime talvi 9.2.2026", "Kantava paksuus 23 cm", "Kantaa auton"]);
+        expect(textOf(element, ".look-legend")).toContain("Viime talvi");
+        expect(textOf(element, ".look-legend")).not.toContain("Kantavuus");
+        expect(await tipOf(element, "2027-02-09")).toEqual([
+            "Viime talvi 9.2.2026",
+            "Kantava paksuus 23 cm",
+            "Kantoi auton",
+            "Keskiarvo 22 cm",
+        ]);
+    });
+
+    it("too weak to measure is told as weak, and as 0 cm", async () => {
+        const element = await card(BEARS, measured("2026-11-09", true));
+        expect(textOf(element, ".look-header")).toBe("Heikkoa jäätä 0 cm");
+        expect(await tipOf(element, "2026-11-09")).toEqual(["Heikkoa jäätä", "Ei kanna"]);
+    });
+
+    it("on one row has its thickness and age, and of an old measurement the age where there is room for one", async () => {
+        const fresh = await card(BEARS, measured("2026-11-09"), { layout: "line" });
+        expect(textOf(fresh, ".look-line-main")).toBe("Kantaa auton");
+        expect(textOf(fresh, ".look-rest-long")).toBe("23 cm · 2 vrk sitten");
+        expect(textOf(fresh, ".look-rest-short")).toBe("23 cm");
+        const old = await card(BEARS, measured("2026-10-25"), { layout: "line" });
+        expect(textOf(old, ".look-line-main")).toBe("Kantoi auton");
+        expect(textOf(old, ".look-rest-long .old")).toBe("23 cm · 17 vrk sitten");
+        expect(textOf(old, ".look-rest-short .old")).toBe("17 vrk sitten");
+    });
+
+    it("opens whole from the line, and its dialog is closed and emptied when the card leaves the page", async () => {
+        const element = await card(BEARS, measured("2026-11-09"), { layout: "line", chart_rows: 4 });
+        element.shadowRoot?.querySelector<HTMLElement>(".look-line")?.click();
+        const dialog = element.shadowRoot?.querySelector("dialog");
+        expect(dialog?.open).toBe(true);
+        expect(dialog?.querySelector("syke-hydrology-card")?.getGridOptions().rows).toBe(7);
+        element.remove();
+        expect(dialog?.open).toBe(false);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(dialog?.childElementCount).toBe(0);
+    });
+
+    it("has only its dates at a station that doesn't measure it", async () => {
+        const registry = hass(ICE);
+        expect(partsOf(registry, { entity: FREEZE })).toEqual({ tiles: false, layers: true, season: true });
+        delete registry.entities?.[BEARS];
+        expect(partsOf(registry, { entity: FREEZE })).toEqual({ tiles: false, layers: false, season: true });
+    });
+
+    it("acts on a date's own sensor when it is tapped", async () => {
+        const element = await card(BEARS, ICE);
+        const acted = vi.fn();
+        element.addEventListener("hass-action", (event) =>
+            acted((event as CustomEvent<{ config: { entity: string } }>).detail.config.entity),
+        );
+        element.shadowRoot?.querySelector<HTMLElement>(".date")?.click();
+        expect(acted).toHaveBeenCalledWith(FREEZE);
     });
 });
 
@@ -192,27 +338,43 @@ describe("fetching", () => {
     });
 });
 
-describe("the days ahead", () => {
-    const ahead = (element: SykeHydrologyCard, data: MeasurementData) =>
-        (element as unknown as { aheadText(data: MeasurementData): string }).aheadText(data);
+describe("a fetch that fails after data was drawn", () => {
+    /** Fails the fetch that a change of a sensor starts, and then the one after a minute. */
+    async function failTwice(entity: string, data: object): Promise<[string, string]> {
+        const element = await card(entity, data);
+        const before = element.hass as HomeAssistant;
+        const measured = before.states[MEASURED] as NonNullable<HomeAssistant["states"][string]>;
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: new Date("2026-11-11T10:00:00Z") });
+        try {
+            element.hass = {
+                ...before,
+                states: { ...before.states, [MEASURED]: { ...measured, last_updated: "2" } },
+                callWS: vi.fn(() => Promise.reject(new Error("not loaded"))) as HomeAssistant["callWS"],
+            };
+            await vi.advanceTimersByTimeAsync(1000);
+            const once = textOf(element);
+            await vi.advanceTimersByTimeAsync(60_000);
+            return [once, textOf(element)];
+        } finally {
+            vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-11T10:00:00Z") });
+        }
+    }
 
-    it("tell how the average moves in 60 days, a water level in centimetres, with its sign", async () => {
-        const element = await card(LEVEL, MEASUREMENT);
-        expect(ahead(element, { ...MEASUREMENT, average: { "11-11": 75.96, "01-10": 76.05 } })).toBe("Ka. +9 cm 60 vrk:ssa");
-        expect(ahead(element, { ...MEASUREMENT, average: { "11-11": 76.05, "01-10": 75.96 } })).toBe("Ka. −9 cm 60 vrk:ssa");
-        expect(ahead(element, { ...MEASUREMENT, average: { "11-11": 75.96, "01-10": 75.96 } })).toBe("Ka. ±0 cm 60 vrk:ssa");
+    it("keeps the ice over one failure, not two, as it may have weakened", async () => {
+        const [once, twice] = await failTwice(BEARS, { ...ICE, measurements: [{ ...ICE.measurements[0], day: "2026-11-09" }] });
+        expect(once).toContain("Kantaa auton");
+        expect(twice).not.toContain("Kantaa auton");
+        expect(twice).toContain("Tietoja ei saatu");
     });
 
-    it("go only as far as the average has days, at least two weeks, and without today's give the value", async () => {
-        const element = await card(LEVEL, MEASUREMENT);
-        expect(ahead(element, { ...MEASUREMENT, average: { "11-11": 75.96, "12-20": 76.0 } })).toBe("Ka. +4 cm 39 vrk:ssa");
-        expect(ahead(element, { ...MEASUREMENT, average: { "11-11": 75.96, "11-20": 76.0 } })).toBe("");
-        expect(ahead(element, { ...MEASUREMENT, average: { "01-09": 76.05 } })).toBe("Ka. 76,05 m 59 vrk:n päästä");
+    it("keeps a measurement", async () => {
+        const [, twice] = await failTwice(LEVEL, MEASUREMENT);
+        expect(twice).toContain("75,79");
     });
 });
 
 describe("pointing at a chart", () => {
-    const frame = { from: "2026-11-01", days: 195, left: 44, right: 400 };
+    const frame = { from: "2026-11-01", days: 195, width: 400 };
     const stops = ["2027-01-09", "2027-01-23", "2027-02-06"];
 
     it("snaps to the nearest measurement within five days, or stays on the day", async () => {
@@ -236,25 +398,5 @@ describe("pointing at a chart", () => {
         expect(stepDay(undefined, 1, frame)).toBe("2026-11-01");
         expect(stepDay("2026-12-31", 1, frame)).toBe("2027-01-01");
         expect(stepDay("2026-11-01", -1, frame)).toBe("2026-11-01");
-    });
-});
-
-describe("the chart's gaps", () => {
-    // A chart of 150 px given more first widens its gaps to the header and the foot, up to 20 px each, then grows itself.
-    it.each([
-        ["its own height, with nothing over", { chart: 150 }, 150, 0, 150],
-        ["40 px over, all to the gaps", { chart: 150 }, 190, 20, 150],
-        ["21 px over, the odd pixel to the chart", { chart: 150 }, 171, 10, 151],
-        ["104 px over, the rest to the chart", { chart: 150 }, 254, 20, 214],
-        ["less than its own height, held low", { chart: 150 }, 120, 0, 120],
-        ["no chart at all", {}, 0, 0, 0],
-    ])("given %s", async (_name, form, chart, gap, height) => {
-        const element = (await card("sensor.vedenkorkeus", new Error("not needed"))) as unknown as {
-            grow(form: object, chart: number): void;
-            gap: number;
-            chartHeight: number;
-        };
-        element.grow(form, chart);
-        expect([element.gap, element.chartHeight]).toEqual([gap, height]);
     });
 });

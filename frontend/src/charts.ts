@@ -1,75 +1,91 @@
 /**
- * The card's drawings as SVG, each drawn for the size it is given: a measurement against its average year, its
- * difference from the average, a sparkline, the winter's ice and the bearing gauge.
+ * The card's charts, drawn as SVG at the size they are given, in pixels, with the scale's numbers as texts over them: a
+ * measurement against its average year, its difference from the average, and a winter of ice or snow.
  */
-import { nothing, svg } from "lit";
-import type { SVGTemplateResult } from "lit";
+import { html, nothing, svg } from "lit";
+import type { SVGTemplateResult, TemplateResult } from "lit";
 
-import {
-    addDays,
-    averageDay,
-    averageLine,
-    averageOn,
-    bearingClass,
-    daysBetween,
-    differenceIn,
-    eventIn,
-    lastWinter,
-    ticks,
-    winterBearings,
-} from "./data";
-import type { IceNow } from "./data";
+import { addDays, averageLine, daysBetween, differenceIn, steps } from "./data";
 import type { BearingClass, Day, IceData, MeasurementData } from "./types";
 
-/** How the card writes numbers and days, in the user's language and number format. */
-export interface Formats {
-    number(value: number, decimals: number): string;
-    /** A day as the short day and month, such as 1.11. */
-    day(day: Day): string;
-    text(key: string): string;
+/** The plot's inside, in pixels. */
+export interface Size {
+    width: number;
+    height: number;
 }
 
-/** Where a chart's days run, for pointing at one: its first day, how many days it covers and the x of its edges. */
+/** The days a chart covers, from its left edge to its right. */
 export interface ChartFrame {
     from: Day;
     days: number;
-    left: number;
-    right: number;
+    width: number;
 }
 
-/** A chart and its frame. */
 export interface Drawn {
-    chart: SVGTemplateResult;
     frame: ChartFrame;
+    plot: TemplateResult;
 }
+
+/** How the card writes a number with that many decimals, and its sign when asked. */
+export type WriteNumber = (value: number, decimals: number, signed?: boolean) => string;
 
 /** The day at an x in the chart, within its days. */
 export function dayAt(frame: ChartFrame, x: number): Day {
-    const share = Math.min(1, Math.max(0, (x - frame.left) / (frame.right - frame.left || 1)));
-    return addDays(frame.from, Math.round(share * frame.days));
+    return addDays(frame.from, Math.round(Math.min(1, Math.max(0, x / (frame.width || 1))) * frame.days));
 }
 
-/** The x of a day in the chart. */
 export function xOf(frame: ChartFrame, day: Day): number {
-    return frame.left + (daysBetween(frame.from, day) / frame.days) * (frame.right - frame.left);
+    return (daysBetween(frame.from, day) / frame.days) * frame.width;
 }
 
 /** Days drawn back from today and ahead of it. */
 export const DAYS_BACK = 90;
 export const DAYS_AHEAD = 60;
-export const SPARK_DAYS = 30;
 
 /** The colour of each bearing class, which a theme can change. */
 export const CLASS_COLORS: Record<BearingClass, string> = {
     does_not_bear: "var(--syke-does-not-bear-color, var(--error-color, #db4437))",
     walking: "var(--syke-walking-color, var(--amber-color, #ffc107))",
     snowmobile: "var(--syke-snowmobile-color, var(--cyan-color, #00bcd4))",
-    car: "var(--syke-car-color, var(--success-color, #43a047))",
+    car: "var(--syke-car-color, var(--green-color, #4caf50))",
 };
 
-const TOP = 16;
-const BOTTOM = 18;
-const CHAR = 6.2;
+/** An icon for each bearing class, which the ice's header and its limits on the chart share. */
+export const CLASS_ICONS: Record<BearingClass, string> = {
+    does_not_bear: "mdi:water-alert",
+    walking: "mdi:walk",
+    snowmobile: "mdi:snowmobile",
+    car: "mdi:car",
+};
+
+/** What the lines keep from the plot's edges. The legend is over them. */
+const TOP = 28;
+const BOTTOM = 8;
+/** The least between two of the scale's lines. */
+const LINE_GAP = 45;
+/** The height of one of the scale's numbers. */
+const NUMBER_HEIGHT = 15;
+/** The least between two texts on the axis, and from one to the plot's sides. */
+const LABEL_GAP = 34;
+const LABEL_SIDE = 14;
+
+interface Scale {
+    low: number;
+    high: number;
+    y(value: number): number;
+}
+
+function scale(values: number[], height: number): Scale {
+    let low = values.length ? Math.min(...values) : 0;
+    let high = values.length ? Math.max(...values) : 1;
+    // A flat line is drawn in the middle.
+    if (high - low < 1e-6) {
+        low -= 0.5;
+        high += 0.5;
+    }
+    const inner = Math.max(1, height - TOP - BOTTOM);
+    return { low, high, y: (value) => TOP + ((high - value) / (high - low)) * inner };
+}
 
 function path(points: [number, number | undefined][]): string {
     let drawn = "";
@@ -85,220 +101,200 @@ function path(points: [number, number | undefined][]): string {
     return drawn;
 }
 
-/** The first of each month between two days, for the axis's labels. */
-function monthStarts(from: Day, to: Day): Day[] {
-    const days: Day[] = [];
-    for (let day = from; day <= to; day = addDays(day, 1)) {
-        if (day.endsWith("-01")) {
-            days.push(day);
+/** The scale's lines, up to the plot's edges. */
+function scaleLines(s: Scale, height: number): { values: number[]; decimals: number } {
+    const perPixel = (s.high - s.low) / Math.max(1, height - TOP - BOTTOM);
+    return steps(s.low - (BOTTOM - 2) * perPixel, s.high + (TOP - 2) * perPixel, height / LINE_GAP);
+}
+
+/** The texts beside the scale's lines, each centred on its line and left out where it would be cut or cover another. */
+function plates(marks: { y: number; content: TemplateResult | string }[], height: number): TemplateResult[] {
+    const drawn: TemplateResult[] = [];
+    let above = -Infinity;
+    for (const { y, content } of [...marks].sort((a, b) => a.y - b.y)) {
+        const top = y - NUMBER_HEIGHT / 2;
+        if (top >= 1 && top + NUMBER_HEIGHT <= height - 1 && top >= above) {
+            drawn.push(html`<span class="look-plate number" style="top: ${top.toFixed(1)}px">${content}</span>`);
+            above = top + NUMBER_HEIGHT;
         }
     }
-    return days;
+    return drawn;
 }
 
-/** The left margin a column of labels needs. */
-function labelRoom(labels: string[]): number {
-    return Math.ceil(Math.max(...labels.map((label) => label.length), 1) * CHAR) + 8;
+const vertical = (kind: string, x: number, height: number) => svg`<line class=${kind} x1=${x} x2=${x} y1="0" y2=${height}></line>`;
+
+function drawing({ width, height }: Size, content: SVGTemplateResult, numbers: TemplateResult[]): TemplateResult {
+    return html`<svg width=${width} height=${height} aria-hidden="true">${content}</svg>${numbers}`;
 }
 
-function todayLine(x: number, height: number, text: string): SVGTemplateResult {
-    return svg`<line class="today" x1=${x} x2=${x} y1=${TOP} y2=${height - BOTTOM}></line>
-        <text class="today-label" x=${x} y=${TOP - 4} text-anchor="middle">${text}</text>`;
+/** Measurements further apart than this, such as two winters' of a snow course, aren't joined by a line. */
+const JOINED_DAYS = 100;
+
+/** The measured points, with a break where two are too far apart to be joined. */
+function joined(points: [Day, number][]): [Day, number | undefined][] {
+    return points.flatMap((point, index): [Day, number | undefined][] =>
+        index && daysBetween(points[index - 1][0], point[0]) > JOINED_DAYS ? [[point[0], undefined], point] : [point],
+    );
 }
 
-/** The measurement 90 days back and its average 90 days back and 60 ahead, the days ahead shaded. */
-export function averageChart(data: MeasurementData, today: Day, width: number, height: number, f: Formats): Drawn {
-    const from = addDays(today, -DAYS_BACK);
-    const to = addDays(today, DAYS_AHEAD);
+/**
+ * The measurement and its average over the days given, the days ahead of today shaded. With `sparse`, for measurements
+ * made now and then, each has a dot and the scale starts at zero.
+ */
+export function averageChart(
+    data: MeasurementData,
+    [from, to]: [Day, Day],
+    today: Day,
+    size: Size,
+    number: WriteNumber,
+    sparse = false,
+): Drawn {
+    const { width, height } = size;
+    const frame: ChartFrame = { from, days: daysBetween(from, to), width };
     const measured = data.points.filter(([day]) => day >= from && day <= today);
     const average = averageLine(data, from, to);
-    const values = [...measured.map(([, value]) => value), ...average.flatMap(([, value]) => (value === undefined ? [] : [value]))];
-    const axis = ticks(Math.min(...values), Math.max(...values), 4);
-    const { low, high } = axis;
-    const labels = axis.values.map((value) => f.number(value, axis.decimals));
-    const left = labelRoom(labels);
-    const frame: ChartFrame = { from, days: DAYS_BACK + DAYS_AHEAD, left, right: width - 4 };
-    const x = (day: Day) => xOf(frame, day);
-    const y = (value: number) => TOP + (1 - (value - low) / (high - low)) * (height - TOP - BOTTOM);
-    const last = measured.at(-1);
-    const chart = svg`<svg class="chart" width=${width} height=${height} role="img">
-        <rect class="future" x=${x(today)} y=${TOP} width=${x(to) - x(today)} height=${height - TOP - BOTTOM}></rect>
-        ${axis.values.map(
-            (value, index) => svg`<line class="grid" x1=${left} x2=${width - 4} y1=${y(value)} y2=${y(value)}></line>
-                <text x=${left - 5} y=${y(value) + 4} text-anchor="end">${labels[index]}</text>`,
-        )}
-        ${monthStarts(from, to).map((day) => svg`<text x=${x(day)} y=${height - 4} text-anchor="middle">${f.day(day)}</text>`)}
-        <path class="average" d=${path(average.map(([day, value]) => [x(day), value === undefined ? undefined : y(value)]))}></path>
-        <path class="measured" d=${path(measured.map(([day, value]) => [x(day), y(value)]))}></path>
-        ${last ? svg`<circle class="last" cx=${x(last[0])} cy=${y(last[1])} r="3.5"></circle>` : nothing}
-        ${todayLine(x(today), height, f.text("card.today"))}
-    </svg>`;
-    return { chart, frame };
+    const values = [...measured, ...average].map(([, value]) => value).filter((value) => value !== undefined);
+    const s = scale([...(sparse ? [0] : []), ...values], height);
+    const lines = scaleLines(s, height);
+    const now = xOf(frame, today);
+    const line = (points: [Day, number | undefined][]) =>
+        path(points.map(([day, value]) => [xOf(frame, day), value === undefined ? undefined : s.y(value)]));
+    const plot = drawing(
+        size,
+        svg`<rect class="future" x=${now} y="0" width=${width - now} height=${height}></rect>
+            ${lines.values.map((value) => svg`<line class="grid" x1="0" x2=${width} y1=${s.y(value)} y2=${s.y(value)}></line>`)}
+            <path class="average" d=${line(average)}></path>
+            <path class="measured" d=${line(joined(measured))}></path>
+            ${(sparse ? measured : measured.slice(-1)).map(
+                ([day, value]) => svg`<circle class="last" cx=${xOf(frame, day)} cy=${s.y(value)} r="3.5"></circle>`,
+            )}
+            ${vertical("today", now, height)}`,
+        plates(
+            lines.values.map((value) => ({ y: s.y(value), content: number(value, lines.decimals) })),
+            height,
+        ),
+    );
+    return { frame, plot };
 }
 
 /** The measurement's difference from its average on each of the 90 days back, as bars around zero. */
-export function differenceChart(data: MeasurementData, today: Day, width: number, height: number, f: Formats): Drawn {
-    const from = addDays(today, -DAYS_BACK);
+export function differenceChart(data: MeasurementData, today: Day, size: Size, number: WriteNumber): Drawn {
+    const { width, height } = size;
+    // Half a day more on both sides, so the first and the last bar are whole.
+    const from = addDays(today, -DAYS_BACK - 1);
+    const frame: ChartFrame = { from, days: DAYS_BACK + 2, width };
+    const averages = new Map(averageLine(data, addDays(from, 1), today));
     const bars: [Day, number][] = [];
     for (const [day, value] of data.points) {
-        const average = day >= from && day <= today ? averageOn(data.average, day, data.average_back) : undefined;
+        const average = averages.get(day);
         if (average !== undefined) {
             bars.push([day, differenceIn(data.unit, value - average).value]);
         }
     }
-    const values = bars.map(([, value]) => value);
-    const top = Math.max(0, ...values);
-    const bottom = Math.min(0, ...values);
-    const pad = (top - bottom || 1) * 0.12;
-    const high = top + (top > 0 ? pad : pad / 3);
-    const low = bottom - (bottom < 0 ? pad : pad / 3);
-    const decimals = top - bottom >= 3 ? 0 : 1;
-    const marks = [...new Set([0, ...(bottom < 0 ? [bottom] : []), ...(top > 0 ? [top] : [])])];
-    const labels = marks.map((value) => (value > 0 ? "+" : "") + f.number(value, decimals));
-    const left = labelRoom(labels);
-    const frame: ChartFrame = { from, days: DAYS_BACK, left, right: width - 4 };
-    const x = (day: Day) => xOf(frame, day);
-    const y = (value: number) => TOP + (1 - (value - low) / (high - low)) * (height - TOP - BOTTOM);
-    const bar = Math.max(((width - left - 4) / DAYS_BACK) * 0.8, 0.8);
-    const chart = svg`<svg class="chart" width=${width} height=${height} role="img">
-        ${marks.map(
-            (
-                value,
-                index,
-            ) => svg`<line class=${value === 0 ? "zero" : "grid"} x1=${left} x2=${width - 4} y1=${y(value)} y2=${y(value)}></line>
-                <text x=${left - 5} y=${y(value) + 4} text-anchor="end">${labels[index]}</text>`,
+    const s = scale([0, ...bars.map(([, value]) => value)], height);
+    const lines = scaleLines(s, height);
+    const bar = Math.max((width / frame.days) * 0.8, 0.8);
+    const plot = drawing(
+        size,
+        svg`${lines.values.map(
+            (value) => svg`<line class=${value === 0 ? "zero" : "grid"} x1="0" x2=${width} y1=${s.y(value)} y2=${s.y(value)}></line>`,
         )}
-        ${bars.map(
-            ([day, value]) =>
-                svg`<rect class=${value > 0 ? "bar-above" : "bar-below"} x=${x(day) - bar / 2} width=${bar} y=${Math.min(y(value), y(0))} height=${Math.abs(y(value) - y(0))}></rect>`,
-        )}
-        ${monthStarts(from, today).map((day) => svg`<text x=${x(day)} y=${height - 4} text-anchor="middle">${f.day(day)}</text>`)}
-    </svg>`;
-    return { chart, frame };
+            ${bars.map(
+                ([day, value]) =>
+                    svg`<rect class=${value > 0 ? "bar-above" : "bar-below"} x=${xOf(frame, day) - bar / 2} width=${bar} y=${Math.min(s.y(value), s.y(0))} height=${Math.abs(s.y(value) - s.y(0))}></rect>`,
+            )}`,
+        plates(
+            lines.values.map((value) => ({ y: s.y(value), content: number(value, lines.decimals, true) })),
+            height,
+        ),
+    );
+    return { frame, plot };
 }
 
-/** The measurement 30 days back and its average 30 back and ahead, stretched to whatever width it is given. */
-export function sparkline(data: MeasurementData, today: Day, height: number): SVGTemplateResult {
-    const from = addDays(today, -SPARK_DAYS);
-    const to = addDays(today, SPARK_DAYS);
-    const width = 200;
-    const measured = data.points.filter(([day]) => day >= from && day <= today);
-    const average = averageLine(data, from, to);
-    const values = [...measured.map(([, value]) => value), ...average.flatMap(([, value]) => (value === undefined ? [] : [value]))];
-    const low = Math.min(...values);
-    const high = Math.max(...values);
-    const x = (day: Day) => (daysBetween(from, day) / (SPARK_DAYS * 2)) * width;
-    const y = (value: number) => 2 + (1 - (value - low) / (high - low || 1)) * (height - 4);
-    return svg`<svg class="spark" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" height=${height}>
-        <path class="average" vector-effect="non-scaling-stroke" d=${path(average.map(([day, value]) => [x(day), value === undefined ? undefined : y(value)]))}></path>
-        <path class="measured" vector-effect="non-scaling-stroke" d=${path(measured.map(([day, value]) => [x(day), y(value)]))}></path>
-        <line class="today" vector-effect="non-scaling-stroke" x1=${x(today)} x2=${x(today)} y1="0" y2=${height}></line>
-    </svg>`;
-}
-
-export type Limit = keyof IceData["limits"];
-
-/** Where the winter chart draws each limit, for the icons the card puts beside their numbers. */
-export interface LimitMark {
-    limit: Limit;
-    y: number;
-}
-
-/** The winter's ice runs from November to the middle of May. */
+/** The winter is drawn from November to the middle of May. */
 export function winterSpan(winter: number): [Day, Day] {
     return [`${winter}-11-01`, `${winter + 1}-05-15`];
 }
 
-/** The limits' numbers sit this far from the left edge, so the icons fit beside them. */
-export const WINTER_LEFT = 44;
-const ICE_MAX = 35;
-
-/**
- * The bearing thickness of each of the winter's measurements, coloured by what it bears, against the limits and the
- * average, the freeze-up and break-up with their averages, and today. A winter with no measurement yet shows the one
- * before as a faint line.
- */
-export function winterChart(
-    data: IceData,
-    today: Day,
-    winter: number,
-    width: number,
-    height: number,
-    f: Formats,
-): Drawn & { limits: LimitMark[] } {
-    const [from, to] = winterSpan(winter);
-    const left = WINTER_LEFT;
-    const days = daysBetween(from, to);
-    const top = Math.max(ICE_MAX, ...data.measurements.map((m) => m.bearing ?? 0)) + 2;
-    const frame: ChartFrame = { from, days, left, right: width - 4 };
-    const x = (day: Day) => xOf(frame, day);
-    const y = (value: number) => TOP + (1 - value / top) * (height - TOP - BOTTOM);
-    let average = "";
-    for (let day = from; day <= to; day = addDays(day, 1)) {
-        const value = averageOn(data.average, day);
-        if (value !== undefined) {
-            average += `${average ? "L" : "M"}${x(day).toFixed(1)},${y(value).toFixed(1)}`;
-        }
-    }
-    const measured = winterBearings(data, winter).filter(([day]) => day <= today);
-    const ghost = [...lastWinter(data, winter, today)].map(([day, m]): [Day, number] => [day, m.bearing as number]);
-    const limits: LimitMark[] = (["walking", "snowmobile", "car"] as const).map((limit) => ({ limit, y: y(data.limits[limit]) }));
-    const line = (day: Day | undefined, kind: string, label = "") =>
-        day && day >= from && day <= to
-            ? svg`<line class=${kind} x1=${x(day)} x2=${x(day)} y1=${TOP} y2=${height - BOTTOM}></line>
-                ${label ? svg`<text class=${`${kind}-label`} x=${x(day) + 3} y=${TOP + 9}>${label}</text>` : nothing}`
-            : nothing;
-    const freeze = data.events.freeze_up;
-    const breakUp = data.events.break_up;
-    const chart = svg`<svg class="chart" width=${width} height=${height} role="img">
-        ${limits.map(
-            (
-                mark,
-            ) => svg`<line class="limit" style=${`stroke: ${CLASS_COLORS[mark.limit]}`} x1=${left} x2=${width - 4} y1=${mark.y} y2=${mark.y}></line>
-                <text x=${left - 4} y=${mark.y + 4} text-anchor="end">${data.limits[mark.limit]}</text>`,
-        )}
-        ${monthStarts(from, to).map((day) => svg`<text x=${x(day)} y=${height - 4} text-anchor="middle">${f.day(day)}</text>`)}
-        ${average ? svg`<path class="average-area" d=${`${average}L${x(to)},${y(0)}L${x(from)},${y(0)}Z`}></path><path class="average" d=${average}></path>` : nothing}
-        ${ghost.length ? svg`<path class="ghost" d=${path(ghost.map(([day, value]) => [x(day), y(value)]))}></path>` : nothing}
-        ${measured.length ? svg`<path class="measured" d=${path(measured.map(([day, value]) => [x(day), y(value)]))}></path>` : nothing}
-        ${measured.map(
-            ([day, value]) =>
-                svg`<circle class="point" cx=${x(day)} cy=${y(value)} r="3.5" style=${`fill: ${CLASS_COLORS[bearingClass(value, data.limits)]}`}></circle>`,
-        )}
-        ${freeze ? line(averageDay(freeze, winter), "freeze-average", f.text("card.average_short")) : nothing}
-        ${breakUp ? line(averageDay(breakUp, winter), "thaw-average", f.text("card.average_short")) : nothing}
-        ${line(eventIn(freeze, winter), "freeze")}
-        ${line(eventIn(breakUp, winter), "thaw")}
-        ${today >= from && today <= to ? todayLine(x(today), height, f.text("card.today")) : nothing}
-    </svg>`;
-    return { chart, frame, limits };
+/** A measured thickness and the day it is drawn on, with its dot's colour. */
+export interface WinterPoint {
+    day: Day;
+    value: number;
+    color: string;
 }
 
-const GAUGE_MAX = 35;
+/** The least the scale reaches to, in centimetres, so a thin ice looks thin. */
+const ICE_TOP = 35;
 
-/** The bearing thickness against the limits, with the day's average. */
-export function gauge(now: IceNow, data: IceData, average: number | undefined, width: number, f: Formats): SVGTemplateResult {
-    const max = Math.max(GAUGE_MAX, now.bearing + 3);
-    const x = (value: number) => (Math.min(value, max) / max) * width;
-    const bar = 14;
-    const zones: [number, number, BearingClass][] = [
-        [0, data.limits.walking, "does_not_bear"],
-        [data.limits.walking, data.limits.snowmobile, "walking"],
-        [data.limits.snowmobile, data.limits.car, "snowmobile"],
-        [data.limits.car, max, "car"],
-    ];
-    const color = now.old ? "var(--syke-old-color, var(--warning-color, #ff9800))" : CLASS_COLORS[now.bearingClass];
-    return svg`<svg class="gauge" width=${width} height="46" role="img">
-        ${zones.map(([a, b, kind]) => svg`<rect class="zone" x=${x(a)} y=${bar} width=${Math.max(x(b) - x(a) - 1, 0)} height="12" rx="2" style=${`fill: ${CLASS_COLORS[kind]}`}></rect>`)}
-        ${[data.limits.walking, data.limits.snowmobile, data.limits.car].map((v) => svg`<text x=${x(v)} y=${bar + 26} text-anchor="middle">${v}</text>`)}
-        <text x="0" y=${bar + 26}>0</text><text x=${width} y=${bar + 26} text-anchor="end">cm</text>
-        ${
-            average !== undefined && average >= 0.5
-                ? svg`<line class="gauge-average" x1=${x(average)} x2=${x(average)} y1=${bar - 4} y2=${bar + 16}></line>
-                    <text class="gauge-average-label" x=${x(average)} y=${bar - 6} text-anchor="middle">${f.text("card.average_short")} ${f.number(average, 0)}</text>`
-                : nothing
+/**
+ * A winter's ice against the average, or last winter's as a dotted line while this one has none. It has its bearing
+ * limits in place of a scale, and its freeze-up and break-up as lines, the averages of both dashed.
+ */
+export function winterChart(
+    input: {
+        winter: number;
+        today: Day;
+        average: [Day, number][];
+        measured: WinterPoint[];
+        ghost: WinterPoint[];
+        /** Left out for a station that records only the ice's dates. */
+        limits?: IceData["limits"];
+        events: { kind: string; day: Day | undefined }[];
+    },
+    size: Size,
+    number: WriteNumber,
+): Drawn {
+    const { width, height } = size;
+    const [from, to] = winterSpan(input.winter);
+    const frame: ChartFrame = { from, days: daysBetween(from, to), width };
+    const inside = (day: Day | undefined): day is Day => day !== undefined && day >= from && day <= to;
+    const measured = input.measured.filter(({ day }) => inside(day));
+    const ghost = input.ghost.filter(({ day }) => inside(day));
+    const given = input.limits;
+    const limits = given ? (["walking", "snowmobile", "car"] as const).map((limit) => ({ limit, value: given[limit] })) : [];
+    const values = [...limits, ...measured, ...ghost].map(({ value }) => value);
+    const s = scale([0, ICE_TOP, ...values, ...input.average.map(([, value]) => value)], height);
+    const line = (points: WinterPoint[]) => path(points.map(({ day, value }) => [xOf(frame, day), s.y(value)]));
+    const plot = drawing(
+        size,
+        svg`${limits.map(
+            ({ limit, value }) =>
+                svg`<line class="limit" style="stroke: ${CLASS_COLORS[limit]}" x1="0" x2=${width} y1=${s.y(value)} y2=${s.y(value)}></line>`,
+        )}
+            ${input.events.map(({ kind, day }) => (inside(day) ? vertical(kind, xOf(frame, day), height) : nothing))}
+            <path class="average" d=${path(input.average.map(([day, value]) => [xOf(frame, day), s.y(value)]))}></path>
+            <path class="ghost" d=${line(ghost)}></path>
+            <path class="measured" d=${line(measured)}></path>
+            ${measured.map(
+                ({ day, value, color }) =>
+                    svg`<circle class="point" cx=${xOf(frame, day)} cy=${s.y(value)} r="4" style="fill: ${color}"></circle>`,
+            )}
+            ${inside(input.today) ? vertical("today", xOf(frame, input.today), height) : nothing}`,
+        plates(
+            limits.map(({ limit, value }) => ({
+                y: s.y(value),
+                content: html`<ha-icon .icon=${CLASS_ICONS[limit]} style="color: ${CLASS_COLORS[limit]}"></ha-icon>${number(value, 0)}`,
+            })),
+            height,
+        ),
+    );
+    return { frame, plot };
+}
+
+/** The axis's texts: the first of each month, or of every second or third where they are close, and today where it fits. */
+export function axis(frame: ChartFrame, today: Day, texts: { day: (day: Day) => string; today: string }): TemplateResult[] {
+    const fits = (x: number) => x >= LABEL_SIDE && x <= frame.width - LABEL_SIDE;
+    const step = [1, 2, 3].find((months) => (months * 30 * frame.width) / frame.days >= LABEL_GAP) ?? 6;
+    const marks: { x: number; text: string; now?: boolean }[] = [];
+    for (let offset = 0; offset <= frame.days; offset++) {
+        const day = addDays(frame.from, offset);
+        if (day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0 && fits(xOf(frame, day))) {
+            marks.push({ x: xOf(frame, day), text: texts.day(day) });
         }
-        <rect x="0" y=${bar} width=${Math.max(x(now.bearing), 3)} height="12" rx="2" style=${`fill: ${color}`}></rect>
-        <text class="gauge-value" x=${Math.max(x(now.bearing), 3) + 4} y=${bar + 10}>${f.number(now.bearing, 0)}</text>
-    </svg>`;
+    }
+    const now = xOf(frame, today);
+    if (fits(now) && marks.every(({ x }) => Math.abs(x - now) >= LABEL_GAP)) {
+        marks.push({ x: now, text: texts.today, now: true });
+    }
+    return marks.map(({ x, text, now: isNow }) => html`<span class=${isNow ? "now" : ""} style="left: ${x.toFixed(1)}px">${text}</span>`);
 }

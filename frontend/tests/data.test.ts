@@ -6,6 +6,7 @@ import {
     averageLine,
     aYearOn,
     averageOn,
+    averagePeak,
     bearingClass,
     currentPoint,
     daysBetween,
@@ -14,8 +15,12 @@ import {
     eventIn,
     iceOn,
     lastWinter,
-    ticks,
+    previousPoint,
+    snowSpan,
+    steps,
     today,
+    valueNear,
+    weekChange,
     winterBearings,
     winterOf,
 } from "../src/data";
@@ -67,14 +72,12 @@ describe("days", () => {
         expect(daysBetween("2027-01-01", "2026-12-22")).toBe(-10);
     });
 
-    it("start in the server's time zone when the profile asks for it, otherwise in the browser's", () => {
-        // 22:30 UTC is already the next day in Helsinki.
+    it("start in the server's time zone, whatever the profile asks for", () => {
         const now = new Date("2026-11-10T22:30:00Z");
-        const server = { locale: { time_zone: "server" }, config: { time_zone: "Europe/Helsinki" } } as HomeAssistant;
-        expect(today(server, now)).toBe("2026-11-11");
-        expect(today({ locale: { time_zone: "local" }, config: { time_zone: "Europe/Helsinki" } } as HomeAssistant, now)).toBe(
-            "2026-11-10",
-        );
+        for (const time_zone of ["server", "local"] as const) {
+            expect(today({ locale: { time_zone }, config: { time_zone: "Europe/Helsinki" } } as HomeAssistant, now)).toBe("2026-11-11");
+            expect(today({ locale: { time_zone }, config: { time_zone: "America/New_York" } } as HomeAssistant, now)).toBe("2026-11-10");
+        }
     });
 });
 
@@ -155,6 +158,13 @@ describe("the ice", () => {
         expect(iceOn(data, "2026-01-01")).toBeUndefined();
     });
 
+    it("calls a measurement old once it is older than its limit in days", () => {
+        const data = iceData([ice("2026-02-09", 23)]);
+        expect(data.max_age).toBe(14);
+        expect(iceOn(data, "2026-02-23")?.old).toBe(false);
+        expect(iceOn(data, "2026-02-24")?.old).toBe(true);
+    });
+
     it("shows last winter a year on until this winter has a measurement", () => {
         const data = iceData([ice("2026-02-09", 23), ice("2027-01-09", 10)]);
         expect([...lastWinter(data, 2026, "2026-12-31").keys()]).toEqual(["2027-02-09"]);
@@ -177,11 +187,67 @@ describe("the ice", () => {
     });
 });
 
-describe("an axis", () => {
-    it("steps in round values and widens to the steps around the data", () => {
-        expect(ticks(75.61, 76.32, 4)).toEqual({ values: [75.5, 76, 76.5], decimals: 1, low: 75.5, high: 76.5 });
-        expect(ticks(2.1, 22.8, 4)).toEqual({ values: [0, 10, 20, 30], decimals: 0, low: 0, high: 30 });
-        expect(ticks(75.78, 75.85, 4)).toEqual({ values: [75.75, 75.8, 75.85], decimals: 2, low: 75.75, high: 75.85 });
-        expect(ticks(0, 1.3, 4)).toEqual({ values: [0, 0.5, 1, 1.5], decimals: 1, low: 0, high: 1.5 });
+describe("what a measurement is compared with", () => {
+    const data = measurement(
+        [
+            ["2025-11-08", 75.5],
+            ["2025-11-12", 75.6],
+            ["2026-11-03", 75.7],
+            ["2026-11-10", 75.79],
+        ],
+        { "11-10": 75.96, "05-20": 76.3, "05-21": 76.2 },
+    );
+
+    it("takes the year before from the nearest measured day within three days", () => {
+        expect(valueNear(data, "2025-11-10")).toBe(75.5);
+        expect(valueNear(data, "2025-11-11")).toBe(75.6);
+        expect(valueNear(data, "2025-11-15")).toBe(75.6);
+        expect(valueNear(data, "2025-11-16")).toBeUndefined();
+    });
+
+    it("has a week's change only when the day a week before was measured", () => {
+        expect(weekChange(data, ["2026-11-10", 75.79])).toBeCloseTo(0.09);
+        expect(weekChange(data, ["2026-11-03", 75.7])).toBeUndefined();
+    });
+
+    it("has the measurement before the one shown, or the newest once none is shown", () => {
+        expect(previousPoint(data, ["2026-11-10", 75.79])).toEqual(["2026-11-03", 75.7]);
+        expect(previousPoint(data, undefined)).toEqual(["2026-11-10", 75.79]);
+        expect(previousPoint(data, ["2025-11-08", 75.5])).toBeUndefined();
+    });
+
+    it("has the average year's highest day", () => {
+        expect(averagePeak(data)).toEqual(["05-20", 76.3]);
+        expect(averagePeak(measurement([], {}))).toBeUndefined();
+    });
+});
+
+describe("the days of a snow course", () => {
+    it("are the past winter's until the autumn, and both winters' around the new year", () => {
+        expect(snowSpan("2026-04-20")).toEqual(["2025-11-01", "2026-05-15"]);
+        expect(snowSpan("2026-09-30")).toEqual(["2025-11-01", "2026-10-10"]);
+        expect(snowSpan("2026-10-01")).toEqual(["2025-11-01", "2026-10-11"]);
+        expect(snowSpan("2027-01-01")).toEqual(["2026-01-15", "2027-03-02"]);
+        expect(snowSpan("2027-02-01")).toEqual(["2026-11-01", "2027-04-02"]);
+        expect(snowSpan("2027-03-01")).toEqual(["2026-11-01", "2027-05-15"]);
+    });
+
+    it("never move back, always have today in them and never reach past the year of measurements there is", () => {
+        for (let day = "2026-01-01"; day < "2028-03-02"; day = addDays(day, 1)) {
+            const [from, to] = snowSpan(day);
+            const [nextFrom, nextTo] = snowSpan(addDays(day, 1));
+            expect(nextFrom >= from && nextTo >= to).toBe(true);
+            expect(day > from && day < to).toBe(true);
+            expect(daysBetween(from, day)).toBeLessThanOrEqual(365);
+        }
+    });
+});
+
+describe("a scale", () => {
+    it("has round values inside its ends, with the decimals they need", () => {
+        expect(steps(75.61, 76.32, 4)).toEqual({ values: [75.8, 76, 76.2], decimals: 1 });
+        expect(steps(2.1, 22.8, 4)).toEqual({ values: [10, 20], decimals: 0 });
+        expect(steps(75.78, 75.85, 4)).toEqual({ values: [75.78, 75.8, 75.82, 75.84], decimals: 2 });
+        expect(steps(-4, 9, 3)).toEqual({ values: [0, 5], decimals: 0 });
     });
 });
