@@ -125,9 +125,13 @@ describe("the configuration", () => {
         expect(set({ entity: "" })).toThrow();
         expect(set({ chart: "pie" })).toThrow();
         expect(set({ layout: "tiny" })).toThrow();
-        expect(set({ chart_rows: 1 })).toThrow();
+        expect(set({ chart_rows: 0 })).toThrow();
+        expect(set({ days_back: 6 })).toThrow(/days_back/);
+        expect(set({ days_back: 366 })).toThrow(/days_back/);
+        expect(set({ days_ahead: -1 })).toThrow(/days_ahead/);
+        expect(set({ days_ahead: 1.5 })).toThrow(/days_ahead/);
         expect(set({ height: -5 })).toThrow();
-        expect(set({ chart: "difference", layout: "line", chart_rows: 2, height: 300 })).not.toThrow();
+        expect(set({ chart: "difference", layout: "line", chart_rows: 1, days_back: 365, days_ahead: 0, height: 300 })).not.toThrow();
     });
 
     it("names the options that are gone", () => {
@@ -157,7 +161,13 @@ describe("the height", () => {
         expect(rows(LEVEL, { layout: "line" })).toBe(1);
         expect(rows(LEVEL, { chart_rows: 4 })).toBe(7);
         expect(rows(LEVEL, { chart_rows: 2, show_tiles: false })).toBe(4);
+        expect(rows(LEVEL, { chart_rows: 1 })).toBe(4);
         expect(rows(BEARS, { show_layers: false, show_season: false })).toBe(5);
+    });
+
+    it("gives the ice's chart two rows at the least, as its limits don't fit on one", () => {
+        expect(rows(BEARS, { chart_rows: 1 })).toBe(5);
+        expect(rows(BEARS, { chart_rows: 2 })).toBe(5);
     });
 
     it("rounds a height in pixels up to whole rows in a sections view, and never goes under the parts", () => {
@@ -209,6 +219,50 @@ describe("a measurement", () => {
             "Mitattu 75,79 m",
             "Keskiarvo 75,96 m",
             "Ero keskiarvoon −17 cm",
+        ]);
+    });
+
+    it("is drawn over the days asked for", async () => {
+        const days = async (config: Record<string, unknown>, data: MeasurementData = MEASUREMENT) => {
+            const element = await card(LEVEL, data, config);
+            const { frame } = (element as unknown as { chart: { frame: { from: string; days: number } } }).chart;
+            return [frame.from, frame.days];
+        };
+        expect(await days({})).toEqual(["2026-08-13", 150]);
+        expect(await days({ days_back: 10, days_ahead: 0 })).toEqual(["2026-11-01", 10]);
+        expect(await days({ days_back: 10, chart: "difference" })).toEqual(["2026-10-31", 12]);
+        const snow = { ...MEASUREMENT, measurement: "snow_water_equivalent" };
+        const seasonal = await days({}, snow);
+        expect(await days({ days_ahead: 0 }, snow)).toEqual(["2026-08-13", 90]);
+        expect(seasonal).not.toEqual(await days({ days_back: 90, days_ahead: 60 }, snow));
+    });
+
+    it("has days on the axis of a short chart and months on a long one's", async () => {
+        const labels = async (config: Record<string, unknown>) => {
+            const element = await card(LEVEL, MEASUREMENT, config);
+            return [...(element.shadowRoot?.querySelectorAll(".axis span") ?? [])].map((label) => label.textContent);
+        };
+        expect(await labels({ days_back: 14, days_ahead: 7 })).toEqual([
+            "30.10.",
+            "1.11.",
+            "3.11.",
+            "5.11.",
+            "7.11.",
+            "9.11.",
+            "13.11.",
+            "15.11.",
+            "17.11.",
+            "tänään",
+        ]);
+        expect(await labels({ days_back: 365, days_ahead: 365 })).toEqual([
+            "1.1.",
+            "1.4.",
+            "1.7.",
+            "1.10.",
+            "1.1.",
+            "1.4.",
+            "1.7.",
+            "1.10.",
         ]);
     });
 
@@ -311,9 +365,9 @@ describe("the ice", () => {
 
     it("has only its dates at a station that doesn't measure it", async () => {
         const registry = hass(ICE);
-        expect(partsOf(registry, { entity: FREEZE })).toEqual({ tiles: false, layers: true, season: true });
+        expect(partsOf(registry, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: true, season: true });
         delete registry.entities?.[BEARS];
-        expect(partsOf(registry, { entity: FREEZE })).toEqual({ tiles: false, layers: false, season: true });
+        expect(partsOf(registry, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: false, season: true });
     });
 
     it("acts on a date's own sensor when it is tapped", async () => {

@@ -825,8 +825,6 @@ function dayAt(frame, x2) {
 function xOf(frame, day) {
   return daysBetween(frame.from, day) / frame.days * frame.width;
 }
-var DAYS_BACK = 90;
-var DAYS_AHEAD = 60;
 var CLASS_COLORS = {
   does_not_bear: "var(--syke-does-not-bear-color, var(--error-color, #db4437))",
   walking: "var(--syke-walking-color, var(--amber-color, #ffc107))",
@@ -921,10 +919,10 @@ function averageChart(data, [from, to], today2, size, number, sparse = false) {
   );
   return { frame, plot };
 }
-function differenceChart(data, today2, size, number) {
+function differenceChart(data, back, today2, size, number) {
   const { width, height } = size;
-  const from = addDays(today2, -DAYS_BACK - 1);
-  const frame = { from, days: DAYS_BACK + 2, width };
+  const from = addDays(today2, -back - 1);
+  const frame = { from, days: back + 2, width };
   const averages = new Map(averageLine(data, addDays(from, 1), today2));
   const bars = [];
   for (const [day, value] of data.points) {
@@ -990,13 +988,17 @@ function winterChart(input, size, number) {
   );
   return { frame, plot };
 }
+var SHORT_DAYS = 75;
 function axis(frame, today2, texts) {
   const fits = (x2) => x2 >= LABEL_SIDE && x2 <= frame.width - LABEL_SIDE;
-  const step = [1, 2, 3].find((months) => months * 30 * frame.width / frame.days >= LABEL_GAP) ?? 6;
+  const dayWidth = frame.width / frame.days;
+  const short = frame.days <= SHORT_DAYS;
+  const step = short ? [1, 2, 7, 14].find((days) => days * dayWidth >= LABEL_GAP) ?? 28 : [1, 2, 3].find((months) => months * 30 * dayWidth >= LABEL_GAP) ?? 6;
+  const marked = (day) => short ? daysBetween(today2, day) % step === 0 && day !== today2 : day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0;
   const marks = [];
   for (let offset = 0; offset <= frame.days; offset++) {
     const day = addDays(frame.from, offset);
-    if (day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0 && fits(xOf(frame, day))) {
+    if (marked(day) && fits(xOf(frame, day))) {
       marks.push({ x: xOf(frame, day), text: texts.day(day) });
     }
   }
@@ -1137,7 +1139,9 @@ var en_default = {
     removed_options: "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
     invalid_layout: "layout is either full or line",
     invalid_chart: "chart is either average or difference",
-    invalid_chart_rows: "chart_rows is a whole number from 2 to 8",
+    invalid_days_back: "days_back is a whole number from 7 to 365",
+    invalid_days_ahead: "days_ahead is a whole number from 0 to 365",
+    invalid_chart_rows: "chart_rows is a whole number from 1 to 8",
     invalid_height: "height is the card's height in pixels, a number above zero",
     entity_not_found: "Sensor {entity} was not found",
     not_supported: "The card doesn't draw {entity}",
@@ -1156,6 +1160,9 @@ var en_default = {
     chart: "Chart",
     chart_average: "Against the average year",
     chart_difference: "Difference from the average",
+    days_back: "Days back",
+    days_ahead: "Days ahead",
+    snow_days_helper: "With neither number of days set, the chart follows the winter",
     chart_rows: "Height of the chart, in rows",
     chart_rows_helper: "Rows mean the rows of a sections view",
     show_tiles: "Show the figures to compare with",
@@ -1248,7 +1255,9 @@ var fi_default = {
     removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
     invalid_layout: "layout on joko full tai line",
     invalid_chart: "chart on joko average tai difference",
-    invalid_chart_rows: "chart_rows on kokonaisluku v\xE4lilt\xE4 2\u20138",
+    invalid_days_back: "days_back on kokonaisluku v\xE4lilt\xE4 7\u2013365",
+    invalid_days_ahead: "days_ahead on kokonaisluku v\xE4lilt\xE4 0\u2013365",
+    invalid_chart_rows: "chart_rows on kokonaisluku v\xE4lilt\xE4 1\u20138",
     invalid_height: "height on kortin korkeus pikselein\xE4, nollaa suurempi luku",
     entity_not_found: "Anturia {entity} ei l\xF6ydy",
     not_supported: "Kortti ei piirr\xE4 anturia {entity}",
@@ -1267,6 +1276,9 @@ var fi_default = {
     chart: "Kaavio",
     chart_average: "Keskiarvok\xE4yr\xE4",
     chart_difference: "Ero keskiarvoon",
+    days_back: "P\xE4ivi\xE4 taaksep\xE4in",
+    days_ahead: "P\xE4ivi\xE4 eteenp\xE4in",
+    snow_days_helper: "Jos p\xE4ivi\xE4 ei aseteta, kaavio seuraa talvea",
     chart_rows: "Kaavion korkeus rivein\xE4",
     chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
     show_tiles: "N\xE4yt\xE4 vertailuluvut",
@@ -1420,9 +1432,10 @@ function stationSensor(hass, entity, key) {
 function partsOf(hass, config) {
   const entity = config.entity ?? "";
   if (!isIce(hass, entity)) {
-    return { tiles: config.show_tiles !== false, layers: false, season: false };
+    return { tiles: config.show_tiles !== false, layers: false, season: false, ice: false };
   }
   return {
+    ice: true,
     tiles: false,
     layers: config.show_layers !== false && stationSensor(hass, entity, "ice_bearing_class") !== void 0,
     season: config.show_season !== false && ["freeze_up", "break_up"].some((key) => stationSensor(hass, entity, key) !== void 0)
@@ -1432,7 +1445,9 @@ function partsOf(hass, config) {
 // src/types.ts
 var LAYOUTS = ["full", "line"];
 var CHARTS = ["average", "difference"];
-var CHART_ROWS = { least: 2, most: 8, preferred: 3 };
+var CHART_ROWS = { least: 1, leastIce: 2, most: 8, preferred: 3 };
+var DAYS_BACK = { least: 7, most: 365, preferred: 90 };
+var DAYS_AHEAD = { least: 0, most: 365, preferred: 60 };
 
 // src/editor.ts
 var DEFAULTS = {
@@ -1458,17 +1473,21 @@ var SykeHydrologyCardEditor = class extends i4 {
     }
     return b2`<ha-form
             .hass=${this.hass}
-            .data=${{ ...DEFAULTS, ...this.config }}
+            .data=${{ ...this.defaults(), ...this.config }}
             .schema=${this.schema(this.hass)}
             .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
-            .computeHelper=${(entry) => helperOf((key) => this.text(key), entry.name)}
+            .computeHelper=${(entry) => entry.name === "days_back" && this.isSnow() ? this.text("editor.snow_days_helper") : helperOf((key) => this.text(key), entry.name)}
             @value-changed=${this.valueChanged}
         ></ha-form>`;
   }
   schema(hass) {
     const text = (key) => this.text(key);
     const ice = isIce(hass, this.config.entity);
-    const snow = measurementOf(hass, this.config.entity) === SNOW_COURSE;
+    const snow = this.isSnow();
+    const count = (name, { least, most }) => ({
+      name,
+      selector: { number: { min: least, max: most, step: 1, mode: "box" } }
+    });
     const part = (name) => ({ name, selector: { boolean: {} } });
     return [
       layoutField(LAYOUTS, text),
@@ -1477,22 +1496,33 @@ var SykeHydrologyCardEditor = class extends i4 {
       { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
       // The ice and a snow course are always drawn against the average.
       ...ice || snow ? [] : [dropdown("chart", CHARTS, text)],
-      { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
+      ...ice ? [] : [count("days_back", DAYS_BACK)],
+      // The difference has nothing ahead of today.
+      ...ice || !snow && this.config.chart === "difference" ? [] : [count("days_ahead", DAYS_AHEAD)],
+      count("chart_rows", { least: ice ? CHART_ROWS.leastIce : CHART_ROWS.least, most: CHART_ROWS.most }),
       ...ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")],
       interactionsSection()
     ];
+  }
+  isSnow() {
+    return measurementOf(this.hass, this.config.entity) === SNOW_COURSE;
+  }
+  /** A snow course's days follow the season until they are set, so it has no default for them. */
+  defaults() {
+    return this.isSnow() ? DEFAULTS : { ...DEFAULTS, days_back: DAYS_BACK.preferred, days_ahead: DAYS_AHEAD.preferred };
   }
   valueChanged(event) {
     event.stopPropagation();
     const { value } = event.detail;
     const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
     const config = Object.fromEntries(order.map((key) => [key, value[key]]));
+    const defaults = this.defaults();
     for (const [key, set] of Object.entries(config)) {
-      if (set === void 0 || set === null || set === "" || set === DEFAULTS[key]) {
+      if (set === void 0 || set === null || set === "" || set === defaults[key]) {
         delete config[key];
       }
     }
-    const waits = typedOnly(config, this.config, ["title", "chart_rows"]);
+    const waits = typedOnly(config, this.config, ["title", "days_back", "days_ahead", "chart_rows"]);
     this.config = config;
     this.typing.changed(waits);
   }
@@ -1853,7 +1883,7 @@ var TILES = 68;
 var LAYERS = 36;
 var SEASON = 56;
 function leastHeight(config, parts) {
-  return SIDES + HEADER + CHART_GAP + (config.chart_rows ?? CHART_ROWS.preferred) * (ROW + ROW_GAP) - ROW_GAP + (parts.tiles ? TILES : 0) + (parts.layers ? LAYERS : 0) + (parts.season ? SEASON : 0);
+  return SIDES + HEADER + CHART_GAP + Math.max(config.chart_rows ?? CHART_ROWS.preferred, parts.ice ? CHART_ROWS.leastIce : CHART_ROWS.least) * (ROW + ROW_GAP) - ROW_GAP + (parts.tiles ? TILES : 0) + (parts.layers ? LAYERS : 0) + (parts.season ? SEASON : 0);
 }
 function rowsOf(config, parts) {
   if (config.layout === "line") {
@@ -1864,8 +1894,8 @@ function rowsOf(config, parts) {
 function heightPx(config, parts, inSections) {
   return config.height && !inSections && config.layout !== "line" ? Math.max(config.height, leastHeight(config, parts)) : rowsOf(config, parts) * (ROW + ROW_GAP) - ROW_GAP;
 }
-function validChartRows(rows) {
-  return rows === void 0 || rows === null || Number.isInteger(rows) && Number(rows) >= CHART_ROWS.least && Number(rows) <= CHART_ROWS.most;
+function validCount(value, { least, most }) {
+  return value === void 0 || value === null || Number.isInteger(value) && Number(value) >= least && Number(value) <= most;
 }
 function validHeight(height) {
   return height === void 0 || height === null || typeof height === "number" && Number.isFinite(height) && height > 0;
@@ -2444,7 +2474,13 @@ var SykeHydrologyCard = class extends i4 {
     if (!CHARTS.includes(config.chart ?? "average")) {
       fail("invalid_chart");
     }
-    if (!validChartRows(config.chart_rows)) {
+    if (!validCount(config.days_back, DAYS_BACK)) {
+      fail("invalid_days_back");
+    }
+    if (!validCount(config.days_ahead, DAYS_AHEAD)) {
+      fail("invalid_days_ahead");
+    }
+    if (!validCount(config.chart_rows, CHART_ROWS)) {
       fail("invalid_chart_rows");
     }
     if (!validHeight(config.height)) {
@@ -2910,10 +2946,13 @@ var SykeHydrologyCard = class extends i4 {
     const number = (value, decimals, signed) => this.number(value, decimals, signed);
     const tip = (pointed) => this.measurementTip(data, pointed);
     const snow = data.measurement === SNOW_COURSE;
+    const { days_back, days_ahead } = this.config ?? {};
+    const back = days_back ?? DAYS_BACK.preferred;
+    const ahead = days_ahead ?? DAYS_AHEAD.preferred;
     if (this.config?.chart === "difference" && !snow) {
       const unit = differenceIn(data.unit, 0).unit ?? "";
       return {
-        ...differenceChart(data, day, this.size, number),
+        ...differenceChart(data, back, day, this.size, number),
         legend: b2`<span>${this.text("card.difference_legend", { unit })}</span>`,
         tip
       };
@@ -2921,7 +2960,8 @@ var SykeHydrologyCard = class extends i4 {
     return {
       ...averageChart(
         data,
-        snow ? snowSpan(day) : [addDays(day, -DAYS_BACK), addDays(day, DAYS_AHEAD)],
+        // A snow course follows the season until it is given days of its own.
+        snow && !days_back && typeof days_ahead !== "number" ? snowSpan(day) : [addDays(day, -back), addDays(day, ahead)],
         day,
         this.size,
         number,

@@ -12,6 +12,8 @@ export interface Parts {
     tiles: boolean;
     layers: boolean;
     season: boolean;
+    /** Whether the chart is the ice's, which needs more height than the others. */
+    ice: boolean;
 }
 
 /** A sections view's row and the gap between two, in pixels. */
@@ -34,7 +36,7 @@ function leastHeight(config: Config, parts: Parts): number {
         SIDES +
         HEADER +
         CHART_GAP +
-        (config.chart_rows ?? CHART_ROWS.preferred) * (ROW + ROW_GAP) -
+        Math.max(config.chart_rows ?? CHART_ROWS.preferred, parts.ice ? CHART_ROWS.leastIce : CHART_ROWS.least) * (ROW + ROW_GAP) -
         ROW_GAP +
         (parts.tiles ? TILES : 0) +
         (parts.layers ? LAYERS : 0) +
@@ -57,12 +59,9 @@ export function heightPx(config: Config, parts: Parts, inSections: boolean): num
         : rowsOf(config, parts) * (ROW + ROW_GAP) - ROW_GAP;
 }
 
-export function validChartRows(rows: unknown): boolean {
-    return (
-        rows === undefined ||
-        rows === null ||
-        (Number.isInteger(rows) && Number(rows) >= CHART_ROWS.least && Number(rows) <= CHART_ROWS.most)
-    );
+/** Whether an option is left out or a whole number within its limits. */
+export function validCount(value: unknown, { least, most }: { least: number; most: number }): boolean {
+    return value === undefined || value === null || (Number.isInteger(value) && Number(value) >= least && Number(value) <= most);
 }
 
 export function validHeight(height: unknown): boolean {

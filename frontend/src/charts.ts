@@ -38,10 +38,6 @@ export function xOf(frame: ChartFrame, day: Day): number {
     return (daysBetween(frame.from, day) / frame.days) * frame.width;
 }
 
-/** Days drawn back from today and ahead of it. */
-export const DAYS_BACK = 90;
-export const DAYS_AHEAD = 60;
-
 /** The colour of each bearing class, which a theme can change. */
 export const CLASS_COLORS: Record<BearingClass, string> = {
     does_not_bear: "var(--syke-does-not-bear-color, var(--error-color, #db4437))",
@@ -177,12 +173,12 @@ export function averageChart(
     return { frame, plot };
 }
 
-/** The measurement's difference from its average on each of the 90 days back, as bars around zero. */
-export function differenceChart(data: MeasurementData, today: Day, size: Size, number: WriteNumber): Drawn {
+/** The measurement's difference from its average on each of the days back, as bars around zero. */
+export function differenceChart(data: MeasurementData, back: number, today: Day, size: Size, number: WriteNumber): Drawn {
     const { width, height } = size;
     // Half a day more on both sides, so the first and the last bar are whole.
-    const from = addDays(today, -DAYS_BACK - 1);
-    const frame: ChartFrame = { from, days: DAYS_BACK + 2, width };
+    const from = addDays(today, -back - 1);
+    const frame: ChartFrame = { from, days: back + 2, width };
     const averages = new Map(averageLine(data, addDays(from, 1), today));
     const bars: [Day, number][] = [];
     for (const [day, value] of data.points) {
@@ -281,14 +277,24 @@ export function winterChart(
     return { frame, plot };
 }
 
-/** The axis's texts: the first of each month, or of every second or third where they are close, and today where it fits. */
+/** A chart of at most this many days has its days on the axis, as it may have no month's first in it. */
+const SHORT_DAYS = 75;
+
+/** The axis's texts: today where it fits, and the first of each month, or of as many as fit, or on a short chart days. */
 export function axis(frame: ChartFrame, today: Day, texts: { day: (day: Day) => string; today: string }): TemplateResult[] {
     const fits = (x: number) => x >= LABEL_SIDE && x <= frame.width - LABEL_SIDE;
-    const step = [1, 2, 3].find((months) => (months * 30 * frame.width) / frame.days >= LABEL_GAP) ?? 6;
+    const dayWidth = frame.width / frame.days;
+    const short = frame.days <= SHORT_DAYS;
+    const step = short
+        ? ([1, 2, 7, 14].find((days) => days * dayWidth >= LABEL_GAP) ?? 28)
+        : ([1, 2, 3].find((months) => months * 30 * dayWidth >= LABEL_GAP) ?? 6);
+    // Days are counted from today, so today is one of them.
+    const marked = (day: Day) =>
+        short ? daysBetween(today, day) % step === 0 && day !== today : day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0;
     const marks: { x: number; text: string; now?: boolean }[] = [];
     for (let offset = 0; offset <= frame.days; offset++) {
         const day = addDays(frame.from, offset);
-        if (day.endsWith("-01") && (Number(day.slice(5, 7)) - 1) % step === 0 && fits(xOf(frame, day))) {
+        if (marked(day) && fits(xOf(frame, day))) {
             marks.push({ x: xOf(frame, day), text: texts.day(day) });
         }
     }

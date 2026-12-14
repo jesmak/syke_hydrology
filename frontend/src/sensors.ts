@@ -71,9 +71,10 @@ export function stationSensor(hass: HomeAssistant | undefined, entity: string, k
 export function partsOf(hass: HomeAssistant | undefined, config: Partial<SykeCardConfig>): Parts {
     const entity = config.entity ?? "";
     if (!isIce(hass, entity)) {
-        return { tiles: config.show_tiles !== false, layers: false, season: false };
+        return { tiles: config.show_tiles !== false, layers: false, season: false, ice: false };
     }
     return {
+        ice: true,
         tiles: false,
         layers: config.show_layers !== false && stationSensor(hass, entity, "ice_bearing_class") !== undefined,
         season: config.show_season !== false && ["freeze_up", "break_up"].some((key) => stationSensor(hass, entity, key) !== undefined),
