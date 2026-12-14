@@ -3,12 +3,12 @@
  * average, the ice at a day and the winters the ice is drawn by.
  */
 import type { HomeAssistant } from "./hass";
-import type { BearingClass, CardData, Day, IceData, IceEvent, IceMeasurement, MeasurementData } from "./types";
+import type { BearingClass, Day, IceData, IceEvent, IceMeasurement, MeasurementData } from "./types";
 
 const DAY_MS = 86_400_000;
 
 /** A winter starts in July, as a freeze-up falls on either side of the new year. */
-export const WINTER_STARTS = 7;
+const WINTER_STARTS = 7;
 
 export function addDays(day: Day, days: number): Day {
     return new Date(Date.parse(`${day}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
@@ -19,9 +19,9 @@ export function daysBetween(from: Day, to: Day): number {
     return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
-/** Today in the time zone the user's profile asks for: the server's or the browser's. */
+/** Today in the server's time zone, as a day more or less decides whether an ice measurement is old. */
 export function today(hass: HomeAssistant | undefined, now = new Date()): Day {
-    const zone = hass?.locale?.time_zone === "server" ? hass.config?.time_zone : undefined;
+    const zone = hass?.config?.time_zone;
     // en-CA writes a date as YYYY-MM-DD.
     return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
 }
@@ -38,7 +38,7 @@ export function averageOn(average: Record<string, number>, day: Day, back = 0): 
 }
 
 /** The longest gap in an average that its line is drawn across. */
-export const JOINED_GAP = 31;
+const JOINED_GAP = 31;
 
 /**
  * The average of each day from `from` to `to`, for drawing its line. A gap of at most JOINED_GAP days, such as between
@@ -68,6 +68,11 @@ export function averageLine(data: MeasurementData, from: Day, to: Day): [Day, nu
     return days.filter(([day]) => day >= from && day <= to);
 }
 
+/** The day's average as the chart draws it, so also on a day in a short gap of the average. */
+export function averageAt(data: MeasurementData, day: Day): number | undefined {
+    return averageLine(data, day, day)[0][1];
+}
+
 /** The measurement's newest point, while its sensor still shows it. */
 export function currentPoint(data: MeasurementData, day: Day): [Day, number] | undefined {
     const last = data.points.at(-1);
@@ -76,7 +81,7 @@ export function currentPoint(data: MeasurementData, day: Day): [Day, number] | u
 
 /** The newest point's difference from the average of its day. */
 export function difference(data: MeasurementData, point: [Day, number]): number | undefined {
-    const average = averageOn(data.average, point[0], data.average_back);
+    const average = averageAt(data, point[0]);
     return average === undefined ? undefined : point[1] - average;
 }
 
@@ -95,7 +100,7 @@ export function winterOf(day: Day): number {
 }
 
 /** Whether a day is in the winter that started in July of `winter`. */
-export function inWinter(day: Day, winter: number): boolean {
+function inWinter(day: Day, winter: number): boolean {
     return winterOf(day) === winter;
 }
 
@@ -172,26 +177,85 @@ export function eventIn(event: IceEvent | undefined, winter: number): Day | unde
     return event?.day && inWinter(event.day, winter) ? event.day : undefined;
 }
 
-/** The newest measured day, of either kind of data. */
-export function lastMeasured(data: CardData): Day | undefined {
-    return data.kind === "measurement" ? data.points.at(-1)?.[0] : data.measurements.at(-1)?.day;
+/** The measurement that comes a few times a winter, which is drawn over a winter or two. */
+export const SNOW_COURSE = "snow_water_equivalent";
+
+/**
+ * The days a snow course is drawn over, which always have a winter in them. Until the end of September they are
+ * the past winter's from November on, with today near the right edge once the winter is over. Through the autumn they
+ * reach further ahead, until at the new year two months of the coming winter's average show beside the past winter's
+ * measurements. During January the past winter makes way for the new one.
+ */
+export function snowSpan(day: Day): [Day, Day] {
+    const year = Number(day.slice(0, 4));
+    const between = (from: Day, to: Day, share: number) => addDays(from, Math.round(share * daysBetween(from, to)));
+    const november = `${year - 1}-11-01`;
+    const autumn = `${year}-10-01`;
+    if (day < `${year}-03-01`) {
+        const january = Math.min(1, daysBetween(`${year}-01-01`, day) / 31);
+        return [between(`${year - 1}-01-15`, november, january), addDays(day, 60)];
+    }
+    if (day < autumn) {
+        const soon = addDays(day, 10);
+        const may = `${year}-05-15`;
+        return [november, soon > may ? soon : may];
+    }
+    const share = daysBetween(autumn, day) / daysBetween(autumn, `${year + 1}-01-01`);
+    return [between(november, `${year}-01-15`, share), addDays(day, 10 + Math.round(50 * share))];
+}
+
+/** The measurements with a new value every day. Of the others, a change over a week says nothing. */
+const DAILY = ["water_level", "discharge", "surface_temperature", "areal_snow_water_equivalent"];
+
+export function isDaily(data: MeasurementData): boolean {
+    return DAILY.includes(data.measurement);
+}
+
+/** How far from the day asked for a measurement may be, when that day itself has none. */
+const NEAR_DAYS = 3;
+
+/** The measured value nearest to the day, at most NEAR_DAYS from it. */
+export function valueNear(data: MeasurementData, day: Day): number | undefined {
+    let best: { value: number; away: number } | undefined;
+    for (const [measured, value] of data.points) {
+        const away = Math.abs(daysBetween(measured, day));
+        if (away <= NEAR_DAYS && (!best || away < best.away)) {
+            best = { value, away };
+        }
+    }
+    return best?.value;
+}
+
+/** What the point has changed in seven days, when the day a week before it was measured. */
+export function weekChange(data: MeasurementData, point: [Day, number]): number | undefined {
+    const day = addDays(point[0], -7);
+    const before = data.points.find(([measured]) => measured === day);
+    return before && point[1] - before[1];
+}
+
+/** The measurement before the one shown, or the newest when none is shown any more. */
+export function previousPoint(data: MeasurementData, shown: [Day, number] | undefined): [Day, number] | undefined {
+    return shown ? data.points.filter(([day]) => day < shown[0]).at(-1) : data.points.at(-1);
+}
+
+/** The highest of the average's calendar days, as "MM-DD", and its value. */
+export function averagePeak(data: MeasurementData): [string, number] | undefined {
+    const days = Object.entries(data.average);
+    return days.length ? days.reduce((best, each) => (each[1] > best[1] ? each : best)) : undefined;
 }
 
 /**
- * Round values for an axis covering `low` to `high` with about `count` of them: steps of 1, 2 or 5 times a power
- * of ten, the axis widened to the steps around it, and the decimals the step needs.
+ * Round values between `low` and `high`, about `most` of them at the most: steps of 1, 2 or 5 times a power of ten, and
+ * the decimals the step needs.
  */
-export function ticks(low: number, high: number, count: number): { values: number[]; decimals: number; low: number; high: number } {
-    const raw = (high - low) / Math.max(count - 1, 1) || Math.abs(high) || 1;
+export function steps(low: number, high: number, most: number): { values: number[]; decimals: number } {
+    const raw = (high - low) / Math.max(most, 1) || 1;
     const magnitude = 10 ** Math.floor(Math.log10(raw));
     const step = ([1, 2, 5, 10].find((nice) => nice * magnitude >= raw - 1e-12) ?? 10) * magnitude;
-    const first = Number((Math.floor(low / step + 1e-9) * step).toFixed(10));
-    const last = Number((Math.ceil(high / step - 1e-9) * step).toFixed(10));
     const values: number[] = [];
-    for (let value = first; value <= last + step / 2; value += step) {
+    for (let index = Math.ceil(low / step - 1e-9); index <= high / step + 1e-9; index++) {
         // A zero worked out from a negative start would print as -0.
-        values.push(Number(value.toFixed(10)) || 0);
+        values.push(Number((index * step).toFixed(10)) || 0);
     }
-    const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
-    return { values, decimals, low: first, high: last };
+    return { values, decimals: Math.max(0, -Math.floor(Math.log10(step) + 1e-9)) };
 }

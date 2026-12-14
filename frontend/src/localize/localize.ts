@@ -18,16 +18,17 @@ export const LANGUAGE_CODES = Object.keys(LANGUAGES).sort();
 
 /**
  * A text in the viewer's language, falling back to English. Keys are dotted, such as `common.name`.
- * `pt-BR` reads `pt-br.json` first, then `pt.json`, and English last.
+ * `pt-BR` reads `pt-br.json` first, then `pt.json`, and English last. Each `{name}` in it is replaced.
  */
-export function translate(language: string | undefined, key: string): string {
-    for (const code of languageCodes(language)) {
-        const text = read(LANGUAGES[code], key);
-        if (text !== undefined) {
-            return text;
-        }
+export function translate(language: string | undefined, key: string, replacements: Record<string, string> = {}): string {
+    const own = languageCodes(language)
+        .map((code) => read(LANGUAGES[code], key))
+        .find((text) => text !== undefined);
+    let text = own ?? read(LANGUAGES.en, key) ?? key;
+    for (const [name, value] of Object.entries(replacements)) {
+        text = text.replace(`{${name}}`, value);
     }
-    return read(LANGUAGES.en, key) ?? key;
+    return text;
 }
 
 /** The codes to try for a language tag, the most specific first: `pt-br`, then `pt`. */

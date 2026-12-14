@@ -30,6 +30,20 @@
             "name": "Ice bears",
             "icon": "mdi:snowflake"
         },
+        "sensor.koivujarvi_freeze_up": {
+            "platform": "syke_hydrology",
+            "translation_key": "freeze_up",
+            "device_id": "koivujarvi",
+            "name": "Freeze-up",
+            "icon": "mdi:snowflake"
+        },
+        "sensor.koivujarvi_break_up": {
+            "platform": "syke_hydrology",
+            "translation_key": "break_up",
+            "device_id": "koivujarvi",
+            "name": "Break-up",
+            "icon": "mdi:waves"
+        },
         "sensor.honkavaara_snow_water_equivalent": {
             "platform": "syke_hydrology",
             "translation_key": "snow_water_equivalent",
@@ -79,6 +93,22 @@
                     "snowmobile",
                     "car"
                 ]
+            }
+        },
+        "sensor.koivujarvi_freeze_up": {
+            "state": "2027-01-05",
+            "attributes": {
+                "friendly_name": "Koivujärvi Freeze-up",
+                "attribution": "Hydrologiarajapinta / Source: Finnish Environment Institute (Syke), CC BY 4.0",
+                "device_class": "date"
+            }
+        },
+        "sensor.koivujarvi_break_up": {
+            "state": "2026-05-02",
+            "attributes": {
+                "friendly_name": "Koivujärvi Break-up",
+                "attribution": "Hydrologiarajapinta / Source: Finnish Environment Institute (Syke), CC BY 4.0",
+                "device_class": "date"
             }
         },
         "sensor.honkavaara_snow_water_equivalent": {
@@ -4536,7 +4566,7 @@
             }
         },
         {
-            "name": "hydrology-rows",
+            "name": "hydrology-lines",
             "width": 500,
             "view": {
                 "type": "sections",
@@ -4547,24 +4577,18 @@
                         "cards": [
                             {
                                 "type": "custom:syke-hydrology-card",
-                                "entity": "sensor.koivujarvi_surface_water_temperature",
-                                "grid_options": {
-                                    "rows": 1
-                                }
+                                "entity": "sensor.koivujarvi_ice_bears",
+                                "layout": "line"
                             },
                             {
                                 "type": "custom:syke-hydrology-card",
                                 "entity": "sensor.koivujarvi_water_level",
-                                "grid_options": {
-                                    "rows": 2
-                                }
+                                "layout": "line"
                             },
                             {
                                 "type": "custom:syke-hydrology-card",
-                                "entity": "sensor.koivujarvi_ice_bears",
-                                "grid_options": {
-                                    "rows": 3
-                                }
+                                "entity": "sensor.koivujarvi_surface_water_temperature",
+                                "layout": "line"
                             }
                         ]
                     }

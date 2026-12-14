@@ -1,12 +1,35 @@
-import type { LovelaceCardConfig } from "./hass";
-import type { RowStepConfig } from "./rows";
+import type { ActionConfig, LovelaceCardConfig } from "./hass";
+
+/** `full` is the whole card, `line` the reading on one row that opens the whole card. */
+export type Layout = "full" | "line";
+export const LAYOUTS: Layout[] = ["full", "line"];
 
 export type ChartKind = "average" | "difference";
+export const CHARTS: ChartKind[] = ["average", "difference"];
 
-export interface SykeCardConfig extends LovelaceCardConfig, RowStepConfig {
+/** The chart's height in a sections view's rows, its axis included. */
+export const CHART_ROWS = { least: 2, most: 8, preferred: 3 };
+
+/** The parts that can be left out: the tiles of a measurement, and the layers and the dates of the ice. */
+type Part = "show_tiles" | "show_layers" | "show_season";
+
+export interface ActionsConfig {
+    tap_action?: ActionConfig;
+    hold_action?: ActionConfig;
+    double_tap_action?: ActionConfig;
+}
+
+export interface SykeCardConfig extends LovelaceCardConfig, ActionsConfig, Partial<Record<Part, boolean>> {
     entity: string;
-    /** How a measurement is drawn: against its average year, or as its difference from it. Not used for the ice. */
+    layout?: Layout;
+    /** Left out, the measurement's name, or what the ice bears. Only spaces is no title. */
+    title?: string;
+    icon?: string;
+    /** How a daily measurement is drawn: against its average year, or as its difference from it. */
     chart?: ChartKind;
+    chart_rows?: number;
+    /** The card's height in pixels, for a dashboard fitted by the pixel. Set in YAML only. */
+    height?: number;
 }
 
 /** A day as `YYYY-MM-DD`, and a calendar day as `MM-DD`. */

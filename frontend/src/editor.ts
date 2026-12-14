@@ -1,57 +1,35 @@
 /**
- * The card's visual editor: the sensor, how a measurement is drawn and the height's rounding. The height mode is set in
- * YAML only.
+ * The card's visual editor, in the order the card is read: the layout, the header, the sensor, the chart, the parts under
+ * it, and what a tap does. Home Assistant provides ha-form and the selectors.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
+import { SNOW_COURSE } from "./data";
+import { Typing, dropdown, helperOf, interactionsSection, layoutField, typedOnly } from "./editor-parts";
+import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
-import { browserLanguage, translate } from "./localize/localize";
-import { rowStepData, rowStepSchema, tidyRowStep } from "./rows";
+import { translate } from "./localize/localize";
+import { isIce, measurementOf } from "./sensors";
+import { CHARTS, CHART_ROWS, LAYOUTS } from "./types";
 import type { SykeCardConfig } from "./types";
 
-interface SchemaEntry {
-    name: string;
-}
+type FormData = Record<string, unknown>;
 
-/** The measurements first, in the order a station's device lists them, then the ice. */
-const FIRST = ["water_level", "discharge", "surface_temperature", "ice_bearing_class"];
-
-/** The integration's sensors the card draws, the measurements' own first. */
-export function cardEntities(hass: HomeAssistant): string[] {
-    const ours = Object.values(hass.entities ?? {}).filter(
-        (entry) => entry?.platform === "syke_hydrology" && entry.entity_id.startsWith("sensor.") && hass.states[entry.entity_id],
-    );
-    const rank = (key: string | null | undefined) => {
-        const index = FIRST.indexOf(key ?? "");
-        return index === -1 ? FIRST.length : index;
-    };
-    return ours
-        .filter((entry) => !entry?.translation_key?.endsWith("_average"))
-        .sort((a, b) => rank(a?.translation_key) - rank(b?.translation_key))
-        .map((entry) => entry?.entity_id ?? "");
-}
-
-function schema(config: SykeCardConfig, text: (key: string) => string) {
-    return [
-        { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
-        {
-            name: "chart",
-            selector: {
-                select: {
-                    mode: "dropdown",
-                    options: ["average", "difference"].map((value) => ({ value, label: text(`editor.chart_${value}`) })),
-                },
-            },
-        },
-        ...rowStepSchema(config, text),
-    ];
-}
+const DEFAULTS: FormData = {
+    layout: "full",
+    chart: "average",
+    chart_rows: CHART_ROWS.preferred,
+    show_tiles: true,
+    show_layers: true,
+    show_season: true,
+};
 
 export class SykeHydrologyCardEditor extends LitElement {
     @property({ attribute: false }) public hass?: HomeAssistant;
     @state() private config: SykeCardConfig = { type: "custom:syke-hydrology-card", entity: "" };
+    private readonly typing = new Typing(this, () => this.send());
 
     public setConfig(config: SykeCardConfig): void {
         this.config = { ...config };
@@ -61,39 +39,57 @@ export class SykeHydrologyCardEditor extends LitElement {
         if (!this.hass) {
             return nothing;
         }
-        return html`
-            <ha-form
-                .hass=${this.hass}
-                .data=${{ chart: "average", ...rowStepData(this.config) }}
-                .schema=${schema(this.config, (key) => this.text(key))}
-                .computeLabel=${(entry: SchemaEntry) => this.text(`editor.${entry.name}`)}
-                .computeHelper=${(entry: SchemaEntry) => this.helper(entry.name)}
-                @value-changed=${this.valueChanged}
-            ></ha-form>
-        `;
+        return html`<ha-form
+            .hass=${this.hass}
+            .data=${{ ...DEFAULTS, ...this.config }}
+            .schema=${this.schema(this.hass)}
+            .computeLabel=${(entry: { name: string }) => this.text(`editor.${entry.name}`)}
+            .computeHelper=${(entry: { name: string }) => helperOf((key) => this.text(key), entry.name)}
+            @value-changed=${this.valueChanged}
+        ></ha-form>`;
     }
 
-    private valueChanged(event: CustomEvent<{ value: SykeCardConfig }>): void {
-        const config: SykeCardConfig = tidyRowStep(event.detail.value);
-        // The default is shown in the form but left out of the configuration.
-        if (config.chart === "average" || config.chart == null) {
-            delete config.chart;
+    private schema(hass: HomeAssistant): FormData[] {
+        const text = (key: string) => this.text(key);
+        const ice = isIce(hass, this.config.entity);
+        const snow = measurementOf(hass, this.config.entity) === SNOW_COURSE;
+        const part = (name: string) => ({ name, selector: { boolean: {} } });
+        return [
+            layoutField(LAYOUTS, text),
+            { name: "title", selector: { text: {} } },
+            { name: "icon", selector: { icon: {} } },
+            { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
+            // The ice and a snow course are always drawn against the average.
+            ...(ice || snow ? [] : [dropdown("chart", CHARTS, text)]),
+            { name: "chart_rows", selector: { number: { min: CHART_ROWS.least, max: CHART_ROWS.most, step: 1, mode: "box" } } },
+            ...(ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")]),
+            interactionsSection(),
+        ];
+    }
+
+    private valueChanged(event: CustomEvent<{ value: FormData }>): void {
+        event.stopPropagation();
+        const { value } = event.detail;
+        // The form's values with the configuration's keys in their order, so the YAML doesn't reshuffle at every change.
+        const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
+        const config = Object.fromEntries(order.map((key) => [key, value[key]])) as SykeCardConfig;
+        // The defaults are shown in the form but left out of the configuration.
+        for (const [key, set] of Object.entries(config)) {
+            if (set === undefined || set === null || set === "" || set === DEFAULTS[key]) {
+                delete config[key];
+            }
         }
-        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config }, bubbles: true, composed: true }));
+        const waits = typedOnly(config, this.config, ["title", "chart_rows"]);
+        this.config = config;
+        this.typing.changed(waits);
+    }
+
+    private send(): void {
+        this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this.config }, bubbles: true, composed: true }));
     }
 
     private text(key: string): string {
-        return translate(this.language(), key);
-    }
-
-    private helper(name: string): string | undefined {
-        const key = `editor.${name}_helper`;
-        const helper = translate(this.language(), key);
-        return helper === key ? undefined : helper;
-    }
-
-    private language(): string {
-        return this.hass?.locale?.language ?? this.hass?.language ?? browserLanguage();
+        return translate(languageOf(this.hass), key);
     }
 }
 
