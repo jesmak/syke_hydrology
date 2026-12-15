@@ -1138,6 +1138,7 @@ var en_default = {
     invalid_configuration: "Choose a sensor of SYKE hydrology",
     removed_options: "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
     invalid_layout: "layout is either full or line",
+    invalid_icon_mode: "icon_mode is either auto or custom",
     invalid_chart: "chart is either average or difference",
     invalid_days_back: "days_back is a whole number from 7 to 365",
     invalid_days_ahead: "days_ahead is a whole number from 0 to 365",
@@ -1154,7 +1155,11 @@ var en_default = {
     layout_helper: "The line shows the reading, and a tap on it opens the whole card",
     title: "Title",
     title_helper: "Left empty, the title shown is the measurement's name, or for the ice what it bears. If a space is set as its content, the title is hidden.",
-    icon: "Icon",
+    icon_mode: "Icon",
+    icon_mode_auto: "Automatic",
+    icon_mode_custom: "Custom",
+    icon: "Custom icon",
+    icon_helper: "Left empty, no icon is shown",
     entity: "Sensor",
     entity_helper: "A measurement's sensor or its average, or any of the station's ice sensors",
     chart: "Chart",
@@ -1254,6 +1259,7 @@ var fi_default = {
     invalid_configuration: "Valitse SYKE-hydrologian anturi",
     removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
     invalid_layout: "layout on joko full tai line",
+    invalid_icon_mode: "icon_mode on joko auto tai custom",
     invalid_chart: "chart on joko average tai difference",
     invalid_days_back: "days_back on kokonaisluku v\xE4lilt\xE4 7\u2013365",
     invalid_days_ahead: "days_ahead on kokonaisluku v\xE4lilt\xE4 0\u2013365",
@@ -1270,7 +1276,11 @@ var fi_default = {
     layout_helper: "Rivi n\xE4ytt\xE4\xE4 lukeman, ja sen napautus avaa koko kortin",
     title: "Otsikko",
     title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n mittauksen nimi, tai j\xE4\xE4n kohdalla sen kantavuus. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
-    icon: "Kuvake",
+    icon_mode: "Kuvake",
+    icon_mode_auto: "Automaattinen",
+    icon_mode_custom: "Oma",
+    icon: "Oma kuvake",
+    icon_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 kuvaketta ei n\xE4ytet\xE4",
     entity: "Anturi",
     entity_helper: "Mittauksen anturi tai sen keskiarvo, tai jokin aseman j\xE4\xE4antureista",
     chart: "Kaavio",
@@ -1445,9 +1455,13 @@ function partsOf(hass, config) {
 // src/types.ts
 var LAYOUTS = ["full", "line"];
 var CHARTS = ["average", "difference"];
+var ICON_MODES = ["auto", "custom"];
 var CHART_ROWS = { least: 1, leastIce: 2, most: 8, preferred: 3 };
 var DAYS_BACK = { least: 7, most: 365, preferred: 90 };
 var DAYS_AHEAD = { least: 0, most: 365, preferred: 60 };
+function iconModeOf(config) {
+  return config.icon_mode ?? (config.icon ? "custom" : "auto");
+}
 
 // src/editor.ts
 var DEFAULTS = {
@@ -1473,7 +1487,7 @@ var SykeHydrologyCardEditor = class extends i4 {
     }
     return b2`<ha-form
             .hass=${this.hass}
-            .data=${{ ...this.defaults(), ...this.config }}
+            .data=${{ ...this.defaults(), ...this.config, icon_mode: iconModeOf(this.config) }}
             .schema=${this.schema(this.hass)}
             .computeLabel=${(entry) => this.text(`editor.${entry.name}`)}
             .computeHelper=${(entry) => entry.name === "days_back" && this.isSnow() ? this.text("editor.snow_days_helper") : helperOf((key) => this.text(key), entry.name)}
@@ -1492,7 +1506,8 @@ var SykeHydrologyCardEditor = class extends i4 {
     return [
       layoutField(LAYOUTS, text),
       { name: "title", selector: { text: {} } },
-      { name: "icon", selector: { icon: {} } },
+      dropdown("icon_mode", ICON_MODES, text),
+      ...iconModeOf(this.config) === "custom" ? [{ name: "icon", selector: { icon: {} } }] : [],
       { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
       // The ice and a snow course are always drawn against the average.
       ...ice || snow ? [] : [dropdown("chart", CHARTS, text)],
@@ -1517,6 +1532,10 @@ var SykeHydrologyCardEditor = class extends i4 {
     const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
     const config = Object.fromEntries(order.map((key) => [key, value[key]]));
     const defaults = this.defaults();
+    if (config.icon_mode === "auto") {
+      delete config.icon_mode;
+      delete config.icon;
+    }
     for (const [key, set] of Object.entries(config)) {
       if (set === void 0 || set === null || set === "" || set === defaults[key]) {
         delete config[key];
@@ -2471,6 +2490,9 @@ var SykeHydrologyCard = class extends i4 {
     if (!LAYOUTS.includes(config.layout ?? "full")) {
       fail("invalid_layout");
     }
+    if (config.icon_mode !== void 0 && !ICON_MODES.includes(config.icon_mode)) {
+      fail("invalid_icon_mode");
+    }
     if (!CHARTS.includes(config.chart ?? "average")) {
       fail("invalid_chart");
     }
@@ -2671,8 +2693,12 @@ var SykeHydrologyCard = class extends i4 {
             </div>`;
   }
   disc(reading) {
+    const custom = this.config && iconModeOf(this.config) === "custom";
+    if (custom && !this.config?.icon) {
+      return A;
+    }
     return b2`<div class="look-disc" style=${reading.color ? `--look-state: ${reading.color}` : A}>
-            ${this.config?.icon ? b2`<ha-icon .icon=${this.config.icon}></ha-icon>` : reading.icon}
+            ${custom ? b2`<ha-icon .icon=${this.config?.icon}></ha-icon>` : reading.icon}
         </div>`;
   }
   /** A title of only spaces is none. */

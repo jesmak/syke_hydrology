@@ -7,6 +7,10 @@ export const LAYOUTS: Layout[] = ["full", "line"];
 export type ChartKind = "average" | "difference";
 export const CHARTS: ChartKind[] = ["average", "difference"];
 
+/** `auto` is the sensor's icon, or on the ice the one of what it bears. `custom` is `icon`, and no icon when it is left out. */
+export type IconMode = "auto" | "custom";
+export const ICON_MODES: IconMode[] = ["auto", "custom"];
+
 /** The chart's height in a sections view's rows, its axis included. On one row the ice's limits would be on each other. */
 export const CHART_ROWS = { least: 1, leastIce: 2, most: 8, preferred: 3 };
 
@@ -28,6 +32,8 @@ export interface SykeCardConfig extends LovelaceCardConfig, ActionsConfig, Parti
     layout?: Layout;
     /** Left out, the measurement's name, or what the ice bears. Only spaces is no title. */
     title?: string;
+    /** Left out, `custom` when there is an `icon`, otherwise `auto`. */
+    icon_mode?: IconMode;
     icon?: string;
     /** How a daily measurement is drawn: against its average year, or as its difference from it. */
     chart?: ChartKind;
@@ -105,3 +111,7 @@ export interface IceData {
 export type CardData = MeasurementData | IceData;
 
 export type BearingClass = "does_not_bear" | "walking" | "snowmobile" | "car";
+
+export function iconModeOf(config: Pick<SykeCardConfig, "icon_mode" | "icon">): IconMode {
+    return config.icon_mode ?? (config.icon ? "custom" : "auto");
+}

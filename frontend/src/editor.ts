@@ -12,7 +12,7 @@ import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { translate } from "./localize/localize";
 import { isIce, measurementOf } from "./sensors";
-import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, LAYOUTS } from "./types";
+import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, ICON_MODES, LAYOUTS, iconModeOf } from "./types";
 import type { SykeCardConfig } from "./types";
 
 type FormData = Record<string, unknown>;
@@ -42,7 +42,7 @@ export class SykeHydrologyCardEditor extends LitElement {
         }
         return html`<ha-form
             .hass=${this.hass}
-            .data=${{ ...this.defaults(), ...this.config }}
+            .data=${{ ...this.defaults(), ...this.config, icon_mode: iconModeOf(this.config) }}
             .schema=${this.schema(this.hass)}
             .computeLabel=${(entry: { name: string }) => this.text(`editor.${entry.name}`)}
             .computeHelper=${(entry: { name: string }) =>
@@ -65,7 +65,8 @@ export class SykeHydrologyCardEditor extends LitElement {
         return [
             layoutField(LAYOUTS, text),
             { name: "title", selector: { text: {} } },
-            { name: "icon", selector: { icon: {} } },
+            dropdown("icon_mode", ICON_MODES, text),
+            ...(iconModeOf(this.config) === "custom" ? [{ name: "icon", selector: { icon: {} } }] : []),
             { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
             // The ice and a snow course are always drawn against the average.
             ...(ice || snow ? [] : [dropdown("chart", CHARTS, text)]),
@@ -94,6 +95,11 @@ export class SykeHydrologyCardEditor extends LitElement {
         const order = [...Object.keys(this.config).filter((key) => key in value), ...Object.keys(value)];
         const config = Object.fromEntries(order.map((key) => [key, value[key]])) as SykeCardConfig;
         const defaults = this.defaults();
+        // A custom icon left empty is no icon, so the mode is kept whenever it is custom. Auto is the default, and has no icon.
+        if (config.icon_mode === "auto") {
+            delete config.icon_mode;
+            delete config.icon;
+        }
         for (const [key, set] of Object.entries(config)) {
             if (set === undefined || set === null || set === "" || set === defaults[key]) {
                 delete config[key];
