@@ -48,7 +48,7 @@ import type { LineFit, LinePart } from "./look";
 import { cardEntities, partsOf, stationEntities, stationSensor } from "./sensors";
 import { heightPx, removedOptions, rowsOf, validCount, validHeight } from "./size";
 import { styles } from "./styles";
-import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, LAYOUTS } from "./types";
+import { CHARTS, CHART_ROWS, DAYS_AHEAD, DAYS_BACK, ICON_MODES, LAYOUTS, iconModeOf } from "./types";
 import type { CardData, Day, IceData, IceEvent, MeasurementData, SykeCardConfig } from "./types";
 
 const RETRY_MS = 60_000;
@@ -140,6 +140,9 @@ export class SykeHydrologyCard extends LitElement {
         }
         if (!LAYOUTS.includes(config.layout ?? "full")) {
             fail("invalid_layout");
+        }
+        if (config.icon_mode !== undefined && !ICON_MODES.includes(config.icon_mode)) {
+            fail("invalid_icon_mode");
         }
         if (!CHARTS.includes(config.chart ?? "average")) {
             fail("invalid_chart");
@@ -383,9 +386,13 @@ export class SykeHydrologyCard extends LitElement {
             </div>`;
     }
 
-    private disc(reading: Reading): TemplateResult {
+    private disc(reading: Reading): TemplateResult | typeof nothing {
+        const custom = this.config && iconModeOf(this.config) === "custom";
+        if (custom && !this.config?.icon) {
+            return nothing;
+        }
         return html`<div class="look-disc" style=${reading.color ? `--look-state: ${reading.color}` : nothing}>
-            ${this.config?.icon ? html`<ha-icon .icon=${this.config.icon}></ha-icon>` : reading.icon}
+            ${custom ? html`<ha-icon .icon=${this.config?.icon}></ha-icon>` : reading.icon}
         </div>`;
     }
 

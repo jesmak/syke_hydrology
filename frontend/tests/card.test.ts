@@ -126,6 +126,7 @@ describe("the configuration", () => {
         expect(set({ chart: "pie" })).toThrow();
         expect(set({ layout: "tiny" })).toThrow();
         expect(set({ chart_rows: 0 })).toThrow();
+        expect(set({ icon_mode: "none" })).toThrow(/icon_mode/);
         expect(set({ days_back: 6 })).toThrow(/days_back/);
         expect(set({ days_back: 366 })).toThrow(/days_back/);
         expect(set({ days_ahead: -1 })).toThrow(/days_ahead/);
@@ -220,6 +221,19 @@ describe("a measurement", () => {
             "Keskiarvo 75,96 m",
             "Ero keskiarvoon −17 cm",
         ]);
+    });
+
+    it("has the sensor's icon, or one of its own, or none, in either layout", async () => {
+        const disc = async (config: Record<string, unknown>) =>
+            (await card(LEVEL, MEASUREMENT, config)).shadowRoot?.querySelector(".look-disc");
+        for (const layout of ["full", "line"]) {
+            expect((await disc({ layout }))?.querySelector("ha-state-icon")).not.toBeNull();
+            expect((await disc({ layout, icon: "mdi:waves" }))?.querySelector<HTMLElement & { icon?: string }>("ha-icon")?.icon).toBe(
+                "mdi:waves",
+            );
+            expect(await disc({ layout, icon_mode: "custom" })).toBeNull();
+            expect((await disc({ layout, icon_mode: "auto", icon: "mdi:waves" }))?.querySelector("ha-state-icon")).not.toBeNull();
+        }
     });
 
     it("is drawn over the days asked for", async () => {
@@ -389,6 +403,41 @@ describe("fetching", () => {
         element.hass = { ...before, states: { ...before.states, [MEASURED]: { ...measured, state: "2026-02-19", last_updated: "2" } } };
         await element.updateComplete;
         expect(before.callWS).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("the editor's icon", () => {
+    /** The configuration the editor sends when its form changes to the given values. */
+    async function sent(config: Record<string, unknown>, value: Record<string, unknown>): Promise<Record<string, unknown>> {
+        const editor = document.createElement("syke-hydrology-card-editor") as HTMLElement & {
+            hass: HomeAssistant;
+            setConfig(config: Record<string, unknown>): void;
+            updateComplete: Promise<boolean>;
+        };
+        editor.hass = hass(MEASUREMENT);
+        editor.setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, ...config });
+        document.body.append(editor);
+        await editor.updateComplete;
+        let detail: Record<string, unknown> = {};
+        editor.addEventListener("config-changed", (event) => (detail = (event as CustomEvent).detail.config));
+        const form = editor.shadowRoot?.querySelector("ha-form") as HTMLElement & {
+            data: Record<string, unknown>;
+            schema: { name: string }[];
+        };
+        const names = () => form.schema.map((field) => field.name);
+        const shown = { mode: form.data.icon_mode, picker: names().includes("icon") };
+        form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, ...value } } }));
+        editor.remove();
+        return { ...detail, shown };
+    }
+
+    it("is automatic until a custom one is chosen, which may be left empty for none", async () => {
+        expect(await sent({}, {})).toEqual({ type: "custom:syke-hydrology-card", entity: LEVEL, shown: { mode: "auto", picker: false } });
+        expect(await sent({}, { icon_mode: "custom" })).toMatchObject({ icon_mode: "custom" });
+        expect(await sent({ icon: "mdi:waves" }, {})).toMatchObject({ icon: "mdi:waves", shown: { mode: "custom", picker: true } });
+        const back = await sent({ icon_mode: "custom", icon: "mdi:waves" }, { icon_mode: "auto" });
+        expect(back).not.toHaveProperty("icon");
+        expect(back).not.toHaveProperty("icon_mode");
     });
 });
 
