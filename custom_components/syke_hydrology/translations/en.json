@@ -42,6 +42,9 @@
       "already_configured": "This station has already been added.",
       "cannot_connect": "Syke's service could not be reached. Try again in a while.",
       "measurement_added": "The measurement was added to {station}."
+    },
+    "create_entry": {
+      "default": "The hydrology card's resource has now been added. Refresh your browser to make the card usable and visible in the card picker."
     }
   },
   "selector": {

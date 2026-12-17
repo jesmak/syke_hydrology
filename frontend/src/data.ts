@@ -19,11 +19,19 @@ export function daysBetween(from: Day, to: Day): number {
     return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
 
+/** Each time zone's formatter, kept, as it is slow to make and the day is asked at every state change. */
+const zones = new Map<string | undefined, Intl.DateTimeFormat>();
+
 /** Today in the server's time zone, as a day more or less decides whether an ice measurement is old. */
 export function today(hass: HomeAssistant | undefined, now = new Date()): Day {
     const zone = hass?.config?.time_zone;
-    // en-CA writes a date as YYYY-MM-DD.
-    return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+    let format = zones.get(zone);
+    if (!format) {
+        // en-CA writes a date as YYYY-MM-DD.
+        format = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+        zones.set(zone, format);
+    }
+    return format.format(now);
 }
 
 /** The average of the day, or of the newest calendar day before it that has one, at most `back` days back. */

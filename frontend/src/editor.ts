@@ -1,13 +1,13 @@
 /**
- * The card's visual editor, in the order the card is read: the layout, the header, the sensor, the chart, the parts under
- * it, and what a tap does. Home Assistant provides ha-form and the selectors.
+ * The card's visual editor, in the order the card is read: the layout, the header, the sensor, the chart and the parts
+ * under it. Home Assistant provides ha-form and the selectors.
  */
 import { LitElement, html, nothing } from "lit";
 import type { TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
 import { SNOW_COURSE } from "./data";
-import { Typing, dropdown, helperOf, interactionsSection, layoutField, typedOnly } from "./editor-parts";
+import { Typing, dropdown, helperOf, layoutField, typedOnly } from "./editor-parts";
 import { languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { translate } from "./localize/localize";
@@ -20,6 +20,7 @@ type FormData = Record<string, unknown>;
 /** Shown in the form but left out of the configuration. */
 const DEFAULTS: FormData = {
     layout: "full",
+    icon_color: true,
     chart: "average",
     chart_rows: CHART_ROWS.preferred,
     show_tiles: true,
@@ -62,11 +63,14 @@ export class SykeHydrologyCardEditor extends LitElement {
             selector: { number: { min: least, max: most, step: 1, mode: "box" } },
         });
         const part = (name: string) => ({ name, selector: { boolean: {} } });
+        const custom = iconModeOf(this.config) === "custom";
         return [
             layoutField(LAYOUTS, text),
             { name: "title", selector: { text: {} } },
             dropdown("icon_mode", ICON_MODES, text),
-            ...(iconModeOf(this.config) === "custom" ? [{ name: "icon", selector: { icon: {} } }] : []),
+            ...(custom ? [{ name: "icon", selector: { icon: {} } }] : []),
+            // Only the ice has a state that colours the icon.
+            ...(ice && (!custom || this.config.icon) ? [part("icon_color")] : []),
             { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
             // The ice and a snow course are always drawn against the average.
             ...(ice || snow ? [] : [dropdown("chart", CHARTS, text)]),
@@ -75,7 +79,6 @@ export class SykeHydrologyCardEditor extends LitElement {
             ...(ice || (!snow && this.config.chart === "difference") ? [] : [count("days_ahead", DAYS_AHEAD)]),
             count("chart_rows", { least: ice ? CHART_ROWS.leastIce : CHART_ROWS.least, most: CHART_ROWS.most }),
             ...(ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")]),
-            interactionsSection(),
         ];
     }
 

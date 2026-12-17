@@ -1,7 +1,11 @@
 {
     "common": {
         "name": "SYKE-hydrologia",
-        "description": "Aseman mittaus pitkän aikavälin keskiarvoa vasten, tai aseman jäätilanne"
+        "description": "Aseman mittaus pitkän aikavälin keskiarvoa vasten, tai aseman jäätilanne",
+        "choose_entity": "Valitse SYKE-hydrologian anturi kortin asetuksista",
+        "no_entity": "Anturia ei löydy",
+        "wrong_entity": "Valittu anturi ei ole SYKE-hydrologian anturi",
+        "unavailable": "Aseman tiedot eivät ole juuri nyt saatavilla"
     },
     "card": {
         "today": "tänään",
@@ -65,18 +69,16 @@
         "freezes_short": "jäätyy ka. {day}"
     },
     "error": {
-        "invalid_configuration": "Valitse SYKE-hydrologian anturi",
+        "invalid_configuration": "Virheellinen konfiguraatio",
         "removed_options": "Nämä asetukset eivät ole enää käytössä, {options}. Poista ne. Lisätietoja README:n päivitysosiosta.",
         "invalid_layout": "layout on joko full tai line",
         "invalid_icon_mode": "icon_mode on joko auto tai custom",
+        "invalid_icon_color": "icon_color on joko true tai false",
         "invalid_chart": "chart on joko average tai difference",
         "invalid_days_back": "days_back on kokonaisluku väliltä 7–365",
         "invalid_days_ahead": "days_ahead on kokonaisluku väliltä 0–365",
         "invalid_chart_rows": "chart_rows on kokonaisluku väliltä 1–8",
-        "invalid_height": "height on kortin korkeus pikseleinä, nollaa suurempi luku",
-        "entity_not_found": "Anturia {entity} ei löydy",
-        "not_supported": "Kortti ei piirrä anturia {entity}",
-        "fetch_failed": "Tietoja ei saatu. Yritetään uudelleen minuutin päästä."
+        "invalid_height": "height on kortin korkeus pikseleinä, nollaa suurempi luku"
     },
     "editor": {
         "layout": "Asettelu",
@@ -90,6 +92,7 @@
         "icon_mode_custom": "Oma",
         "icon": "Oma kuvake",
         "icon_helper": "Tyhjäksi jätettynä kuvaketta ei näytetä",
+        "icon_color": "Väritä kuvake tilan mukaan",
         "entity": "Anturi",
         "entity_helper": "Mittauksen anturi tai sen keskiarvo, tai jokin aseman jääantureista",
         "chart": "Kaavio",
@@ -102,11 +105,7 @@
         "chart_rows_helper": "Riveillä tarkoitetaan osiot-näkymän rivejä",
         "show_tiles": "Näytä vertailuluvut",
         "show_layers": "Näytä jään kerrokset",
-        "show_season": "Näytä jäätyminen ja jäänlähtö",
-        "interactions": "Toiminnot",
-        "tap_action": "Napautus",
-        "hold_action": "Pitkä painallus",
-        "double_tap_action": "Kaksoisnapautus"
+        "show_season": "Näytä jäätyminen ja jäänlähtö"
     },
     "tooltip": {
         "chart": "Kaavio. Nuolinäppäimet siirtävät päivää, Esc sulkee.",

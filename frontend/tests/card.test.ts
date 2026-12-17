@@ -1,12 +1,13 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { HomeAssistant } from "../src/hass";
-import { cardEntities, partsOf } from "../src/sensors";
+import { cardEntities, partsOf, stationEntities } from "../src/sensors";
 import type { SykeHydrologyCard } from "../src/syke-hydrology-card";
 import type { IceData, MeasurementData } from "../src/types";
 
 const LEVEL = "sensor.esimerkkijarvi_laituri_water_level";
 const BEARS = "sensor.esimerkkijarvi_laituri_ice_bears";
+const THICKNESS = "sensor.esimerkkijarvi_laituri_ice_bearing_thickness";
 const MEASURED = "sensor.esimerkkijarvi_laituri_ice_measured";
 const FREEZE = "sensor.esimerkkijarvi_laituri_freeze_up";
 
@@ -54,6 +55,7 @@ function hass(data: object | Error): HomeAssistant {
         },
         entities: {
             [BEARS]: { entity_id: BEARS, platform: "syke_hydrology", translation_key: "ice_bearing_class", device_id: "laituri" },
+            [THICKNESS]: { entity_id: THICKNESS, platform: "syke_hydrology", translation_key: "ice_bearing", device_id: "laituri" },
             [FREEZE]: { entity_id: FREEZE, platform: "syke_hydrology", translation_key: "freeze_up", device_id: "laituri" },
             [MEASURED]: { entity_id: MEASURED, platform: "syke_hydrology", translation_key: "ice_measured", device_id: "laituri" },
             "sensor.esimerkkijarvi_laituri_water_level_long_term_average": {
@@ -121,8 +123,9 @@ describe("the configuration", () => {
     const set = (config: Record<string, unknown>) => () =>
         document.createElement("syke-hydrology-card").setConfig({ type: "custom:syke-hydrology-card", entity: LEVEL, ...config });
 
-    it("needs a sensor and known values", () => {
-        expect(set({ entity: "" })).toThrow();
+    it("needs known values", () => {
+        expect(set({ entity: 5 })).toThrow();
+        expect(set({ icon_color: "no" })).toThrow(/icon_color/);
         expect(set({ chart: "pie" })).toThrow();
         expect(set({ layout: "tiny" })).toThrow();
         expect(set({ chart_rows: 0 })).toThrow();
@@ -280,15 +283,6 @@ describe("a measurement", () => {
         ]);
     });
 
-    it("says so when the integration can't draw the sensor", async () => {
-        const element = await card(LEVEL, Object.assign(new Error("no"), { code: "not_supported" }));
-        expect(textOf(element)).toContain(`Kortti ei piirrä anturia ${LEVEL}`);
-    });
-
-    it("says so when the sensor isn't there", async () => {
-        expect(textOf(await card("sensor.not_there", MEASUREMENT))).toContain("Anturia sensor.not_there ei löydy");
-    });
-
     it("on one row is the value and its difference", async () => {
         const element = await card(LEVEL, MEASUREMENT, { layout: "line" });
         expect(textOf(element, ".look-line-main")).toBe("75,79 m");
@@ -377,21 +371,89 @@ describe("the ice", () => {
         expect(dialog?.childElementCount).toBe(0);
     });
 
-    it("has only its dates at a station that doesn't measure it", async () => {
+    it("finds its station's other sensors, and looks them up only once for each registry", () => {
         const registry = hass(ICE);
-        expect(partsOf(registry, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: true, season: true });
-        delete registry.entities?.[BEARS];
-        expect(partsOf(registry, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: false, season: true });
+        const entities = { ...registry.entities, "sensor.other": { entity_id: "sensor.other", platform: "other", device_id: "toinen" } };
+        const before = { ...registry, entities };
+        const found = stationEntities(before, FREEZE);
+        expect(found[0]).toBe(FREEZE);
+        expect([...found].sort()).toEqual([LEVEL, BEARS, THICKNESS, MEASURED, FREEZE].sort());
+        expect(stationEntities({ ...before }, FREEZE)).toBe(found);
+        expect(stationEntities(before, BEARS)[0]).toBe(BEARS);
+        expect(stationEntities({ ...before, entities: { ...entities } }, FREEZE)).not.toBe(found);
     });
 
-    it("acts on a date's own sensor when it is tapped", async () => {
-        const element = await card(BEARS, ICE);
-        const acted = vi.fn();
-        element.addEventListener("hass-action", (event) =>
-            acted((event as CustomEvent<{ config: { entity: string } }>).detail.config.entity),
-        );
-        element.shadowRoot?.querySelector<HTMLElement>(".date")?.click();
-        expect(acted).toHaveBeenCalledWith(FREEZE);
+    it("has only its dates at a station that doesn't measure it", () => {
+        const registry = hass(ICE);
+        expect(partsOf(registry, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: true, season: true });
+        // The station's sensors are remembered for as long as the registry is the same object.
+        const entities = { ...registry.entities };
+        delete entities[BEARS];
+        expect(partsOf({ ...registry, entities }, { entity: FREEZE })).toEqual({ ice: true, tiles: false, layers: false, season: true });
+    });
+
+    it("opens the bearing thickness from the reading, and a date's own from the date, by a key too", async () => {
+        const element = await card(MEASURED, measured("2026-11-09"));
+        const opened: string[] = [];
+        element.addEventListener("hass-more-info", (event) => opened.push((event as CustomEvent<{ entityId: string }>).detail.entityId));
+        element.shadowRoot?.querySelector<HTMLElement>(".reading")?.click();
+        const date = element.shadowRoot?.querySelector<HTMLElement>(".date");
+        date?.click();
+        date?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
+        expect(opened).toEqual([THICKNESS, FREEZE, FREEZE]);
+    });
+
+    it("colours its icon by what it bears, one of the user's own too, unless the colour is off", async () => {
+        const color = async (config: Record<string, unknown>) =>
+            (await card(BEARS, measured("2026-11-09"), config)).shadowRoot
+                ?.querySelector<HTMLElement>(".look-disc")
+                ?.style.getPropertyValue("--look-state") ?? "no icon";
+        for (const layout of ["full", "line"]) {
+            expect(await color({ layout })).toContain("car");
+            expect(await color({ layout, icon: "mdi:waves" })).toContain("car");
+            expect(await color({ layout, icon_color: false })).toBe("");
+        }
+    });
+});
+
+describe("a problem", () => {
+    const failure = (code?: string) => Object.assign(new Error("no"), { code });
+    const words = (element: Element) => textOf(element, ".look-message-words");
+    const ids = (element: Element) => textOf(element, ".look-ids");
+
+    it("is told for each reason, with the sensor's ID only in its popup", async () => {
+        expect(words(await card("", MEASUREMENT))).toBe("Valitse SYKE-hydrologian anturi kortin asetuksista");
+        const missing = await card("sensor.not_there", MEASUREMENT);
+        expect([words(missing), ids(missing)]).toEqual(["Anturia ei löydy", "sensor.not_there"]);
+        const wrong = await card(LEVEL, failure("not_found"));
+        expect([words(wrong), ids(wrong)]).toEqual(["Valittu anturi ei ole SYKE-hydrologian anturi", LEVEL]);
+        expect(words(await card(LEVEL, failure("not_loaded")))).toBe("Aseman tiedot eivät ole juuri nyt saatavilla");
+    });
+
+    it("has over it only the icon and the title of the configuration", async () => {
+        const bare = await card("sensor.not_there", MEASUREMENT);
+        expect(bare.shadowRoot?.querySelector(".look-header")).toBeNull();
+        const own = await card("sensor.not_there", MEASUREMENT, { title: "Mökkiranta", icon: "mdi:waves" });
+        expect(textOf(own, ".look-header")).toBe("Mökkiranta");
+        expect(own.shadowRoot?.querySelector<HTMLElement & { icon?: string }>(".look-disc ha-icon")?.icon).toBe("mdi:waves");
+        const automatic = await card("sensor.not_there", MEASUREMENT, { icon_mode: "auto", icon: "mdi:waves", title: " " });
+        expect(automatic.shadowRoot?.querySelector(".look-header")).toBeNull();
+    });
+
+    it("leaves the line's dialog open, with its close button", async () => {
+        const element = await card(LEVEL, MEASUREMENT, { layout: "line" });
+        element.shadowRoot?.querySelector<HTMLElement>(".look-line")?.click();
+        const dialog = element.shadowRoot?.querySelector("dialog");
+        const before = element.hass as HomeAssistant;
+        element.hass = { ...before, states: { ...before.states, [LEVEL]: undefined } };
+        await element.updateComplete;
+        const inner = dialog?.querySelector("syke-hydrology-card") as SykeHydrologyCard;
+        await inner.updateComplete;
+        expect(element.shadowRoot?.querySelector(".look-beside")).not.toBeNull();
+        expect(words(inner)).toBe("Anturia ei löydy");
+        expect(dialog?.open && dialog.isConnected).toBe(true);
+        inner.shadowRoot?.querySelector<HTMLElement>(".close")?.click();
+        expect(dialog?.open).toBe(false);
     });
 });
 
@@ -425,19 +487,32 @@ describe("the editor's icon", () => {
             schema: { name: string }[];
         };
         const names = () => form.schema.map((field) => field.name);
-        const shown = { mode: form.data.icon_mode, picker: names().includes("icon") };
+        const shown = { mode: form.data.icon_mode, picker: names().includes("icon"), color: names().includes("icon_color") };
         form.dispatchEvent(new CustomEvent("value-changed", { detail: { value: { ...form.data, ...value } } }));
         editor.remove();
         return { ...detail, shown };
     }
 
     it("is automatic until a custom one is chosen, which may be left empty for none", async () => {
-        expect(await sent({}, {})).toEqual({ type: "custom:syke-hydrology-card", entity: LEVEL, shown: { mode: "auto", picker: false } });
+        expect(await sent({}, {})).toEqual({
+            type: "custom:syke-hydrology-card",
+            entity: LEVEL,
+            shown: { mode: "auto", picker: false, color: false },
+        });
         expect(await sent({}, { icon_mode: "custom" })).toMatchObject({ icon_mode: "custom" });
         expect(await sent({ icon: "mdi:waves" }, {})).toMatchObject({ icon: "mdi:waves", shown: { mode: "custom", picker: true } });
         const back = await sent({ icon_mode: "custom", icon: "mdi:waves" }, { icon_mode: "auto" });
         expect(back).not.toHaveProperty("icon");
         expect(back).not.toHaveProperty("icon_mode");
+    });
+
+    it("has its colour's switch for the ice alone, while there is an icon", async () => {
+        const ice = { entity: BEARS };
+        expect(await sent(ice, {})).toMatchObject({ shown: { color: true } });
+        expect(await sent({ ...ice, icon_color: false }, { icon_color: true })).not.toHaveProperty("icon_color");
+        expect(await sent(ice, { icon_color: false })).toMatchObject({ icon_color: false });
+        expect(await sent({ ...ice, icon_mode: "custom" }, {})).toMatchObject({ shown: { color: false } });
+        expect(await sent({ ...ice, icon: "mdi:waves" }, {})).toMatchObject({ shown: { color: true } });
     });
 });
 
@@ -467,7 +542,7 @@ describe("a fetch that fails after data was drawn", () => {
         const [once, twice] = await failTwice(BEARS, { ...ICE, measurements: [{ ...ICE.measurements[0], day: "2026-11-09" }] });
         expect(once).toContain("Kantaa auton");
         expect(twice).not.toContain("Kantaa auton");
-        expect(twice).toContain("Tietoja ei saatu");
+        expect(twice).toContain("Aseman tiedot eivät ole juuri nyt saatavilla");
     });
 
     it("keeps a measurement", async () => {

@@ -1,6 +1,6 @@
 import { css } from "lit";
 
-import { lookDialog, lookHeader, lookLine, lookPlot, lookTip } from "./look";
+import { lookDialog, lookHeader, lookLine, lookMessage, lookPlot, lookTip } from "./look";
 
 export const styles = [
     lookHeader,
@@ -8,6 +8,7 @@ export const styles = [
     lookTip,
     lookLine,
     lookDialog,
+    lookMessage,
     css`
         :host {
             display: block;
@@ -414,16 +415,9 @@ export const styles = [
             color: var(--secondary-text-color);
         }
 
-        .message {
-            position: absolute;
-            inset: 0;
-            display: grid;
-            place-content: center;
-            padding: var(--pad, 12px);
-            text-align: center;
-            font-size: 13px;
-            line-height: 18px;
-            color: var(--secondary-text-color);
+        ha-card > .look-message {
+            height: 100%;
+            padding: 0 12px;
         }
 
         /* ---- The line and the whole card over it ---- */
@@ -436,7 +430,6 @@ export const styles = [
         /* As wide as the card and as high as the window lets it be. */
         .look-dialog {
             padding: 0;
-            max-width: none;
             max-height: calc(100dvh - 16px);
             overflow: auto;
         }

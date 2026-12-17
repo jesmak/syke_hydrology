@@ -1,7 +1,11 @@
 {
     "common": {
         "name": "SYKE hydrology",
-        "description": "A station's measurement against its long-term average, or the station's ice"
+        "description": "A station's measurement against its long-term average, or the station's ice",
+        "choose_entity": "Select a SYKE hydrology sensor in the card's settings",
+        "no_entity": "Sensor not found",
+        "wrong_entity": "The selected sensor is not a SYKE hydrology sensor",
+        "unavailable": "The station's data is not available right now"
     },
     "card": {
         "today": "today",
@@ -65,18 +69,16 @@
         "freezes_short": "freezes avg. {day}"
     },
     "error": {
-        "invalid_configuration": "Choose a sensor of SYKE hydrology",
+        "invalid_configuration": "Invalid configuration",
         "removed_options": "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
         "invalid_layout": "layout is either full or line",
         "invalid_icon_mode": "icon_mode is either auto or custom",
+        "invalid_icon_color": "icon_color is either true or false",
         "invalid_chart": "chart is either average or difference",
         "invalid_days_back": "days_back is a whole number from 7 to 365",
         "invalid_days_ahead": "days_ahead is a whole number from 0 to 365",
         "invalid_chart_rows": "chart_rows is a whole number from 1 to 8",
-        "invalid_height": "height is the card's height in pixels, a number above zero",
-        "entity_not_found": "Sensor {entity} was not found",
-        "not_supported": "The card doesn't draw {entity}",
-        "fetch_failed": "Couldn't get the data. Trying again in a minute."
+        "invalid_height": "height is the card's height in pixels, a number above zero"
     },
     "editor": {
         "layout": "Layout",
@@ -90,6 +92,7 @@
         "icon_mode_custom": "Custom",
         "icon": "Custom icon",
         "icon_helper": "Left empty, no icon is shown",
+        "icon_color": "Colour the icon by state",
         "entity": "Sensor",
         "entity_helper": "A measurement's sensor or its average, or any of the station's ice sensors",
         "chart": "Chart",
@@ -102,11 +105,7 @@
         "chart_rows_helper": "Rows mean the rows of a sections view",
         "show_tiles": "Show the figures to compare with",
         "show_layers": "Show the ice's layers",
-        "show_season": "Show the freeze-up and the break-up",
-        "interactions": "Interactions",
-        "tap_action": "Tap",
-        "hold_action": "Hold",
-        "double_tap_action": "Double tap"
+        "show_season": "Show the freeze-up and the break-up"
     },
     "tooltip": {
         "chart": "Chart. The arrow keys move the day, Escape closes.",

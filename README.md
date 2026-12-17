@@ -41,6 +41,7 @@ average one.
 2. Open it and choose Install
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a measurement and a station
+5. Refresh your browser to make the hydrology card usable and visible in the card picker
 
 ### Manual
 
@@ -49,6 +50,7 @@ average one.
    folder
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a measurement and a station
+5. Refresh your browser to make the hydrology card usable and visible in the card picker
 
 ## Settings
 
@@ -194,25 +196,25 @@ and the log says which line to add, change or remove.
 The card has a visual editor. Add **SYKE hydrology** from the card picker and choose a sensor. Every option but `height`
 is in the editor, which shows those that the chosen sensor has a use for.
 
-| Name                | Type    | Description                                                                                                                                                              | Default                                       |
-| ------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
-| `type`              | string  | `custom:syke-hydrology-card`                                                                                                                                             | required                                      |
-| `layout`            | string  | `full` is the whole card. `line` is the reading on one row, and a tap on it opens the whole card                                                                         | `full`                                        |
-| `title`             | string  | The card's title. A space hides it. With a title of your own, what the ice bears is told under it                                                                        | The measurement's name, or what the ice bears |
-| `icon_mode`         | string  | `auto` is the sensor's icon, or on the ice the one of what it bears. `custom` is `icon`, and no icon without one                                                         | `custom` with an `icon`, otherwise `auto`     |
-| `icon`              | string  | An icon of your own, with `icon_mode: custom`                                                                                                                            |                                               |
-| `entity`            | string  | A measurement sensor, or its long-term average, for the measurement. Any of a station's ice sensors, its ice bearing, freeze-up and break-up dates included, for the ice | required                                      |
-| `chart`             | string  | How a daily measurement is drawn. `average` against its long-term average, `difference` as its difference from the average. Not used for the ice or a snow course        | `average`                                     |
-| `days_back`         | number  | How many days back a measurement's chart reaches, from 7 to 365. Not used for the ice                                                                                    | `90`, or the winter for a snow course         |
-| `days_ahead`        | number  | How many days ahead the average is drawn, from 0 to 365. Not used for the ice or with `chart: difference`                                                                | `60`, or the winter for a snow course         |
-| `chart_rows`        | number  | The height of the chart in a sections view's rows, from 1 to 8. The ice's chart is never lower than 2                                                                    | `3`                                           |
-| `show_tiles`        | boolean | The figures under a measurement's chart                                                                                                                                  | `true`                                        |
-| `show_layers`       | boolean | The snow, the snow ice and the clear ice of the newest ice measurement                                                                                                   | `true`                                        |
-| `show_season`       | boolean | The freeze-up and the break-up, under the ice's chart and as lines on it                                                                                                 | `true`                                        |
-| `height`            | number  | The card's height in pixels, for a dashboard fitted by the pixel. Never less than the parts need, and rounded up to whole rows in a sections view                        |                                               |
-| `tap_action`        | object  | What a tap on the reading, or on a date of the ice, does, as a Home Assistant action on its sensor                                                                       | `more-info`                                   |
-| `hold_action`       | object  | What holding one does                                                                                                                                                    | `none`                                        |
-| `double_tap_action` | object  | What a double tap on one does                                                                                                                                            | `none`                                        |
+| Name          | Type    | Description                                                                                                                                                              | Default                                       |
+| ------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------- |
+| `type`        | string  | `custom:syke-hydrology-card`                                                                                                                                             | required                                      |
+| `layout`      | string  | `full` is the whole card. `line` is the reading on one row, and a tap on it opens the whole card                                                                         | `full`                                        |
+| `title`       | string  | The card's title. A space hides it. With a title of your own, what the ice bears is told under it                                                                        | The measurement's name, or what the ice bears |
+| `icon_mode`   | string  | `auto` is the sensor's icon, or on the ice the one of what it bears. `custom` is `icon`, and no icon without one                                                         | `custom` with an `icon`, otherwise `auto`     |
+| `icon`        | string  | An icon of your own, with `icon_mode: custom`                                                                                                                            |                                               |
+| `icon_color`  | boolean | Whether the ice's icon takes the colour of what the ice bears                                                                                                            | `true`                                        |
+| `entity`      | string  | A measurement sensor, or its long-term average, for the measurement. Any of a station's ice sensors, its ice bearing, freeze-up and break-up dates included, for the ice | required                                      |
+| `chart`       | string  | How a daily measurement is drawn. `average` against its long-term average, `difference` as its difference from the average. Not used for the ice or a snow course        | `average`                                     |
+| `days_back`   | number  | How many days back a measurement's chart reaches, from 7 to 365. Not used for the ice                                                                                    | `90`, or the winter for a snow course         |
+| `days_ahead`  | number  | How many days ahead the average is drawn, from 0 to 365. Not used for the ice or with `chart: difference`                                                                | `60`, or the winter for a snow course         |
+| `chart_rows`  | number  | The height of the chart in a sections view's rows, from 1 to 8. The ice's chart is never lower than 2                                                                    | `3`                                           |
+| `show_tiles`  | boolean | The figures under a measurement's chart                                                                                                                                  | `true`                                        |
+| `show_layers` | boolean | The snow, the snow ice and the clear ice of the newest ice measurement                                                                                                   | `true`                                        |
+| `show_season` | boolean | The freeze-up and the break-up, under the ice's chart and as lines on it                                                                                                 | `true`                                        |
+| `height`      | number  | The card's height in pixels, for a dashboard fitted by the pixel. Never less than the parts need, and rounded up to whole rows in a sections view                        |                                               |
+
+A tap on the reading, or on a date of the ice, opens its sensor.
 
 ### A measurement
 

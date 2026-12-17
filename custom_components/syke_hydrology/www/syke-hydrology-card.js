@@ -596,61 +596,6 @@ function r5(r6) {
   return n4({ ...r6, state: true, attribute: false });
 }
 
-// src/actions.ts
-var HOLD_MS = 500;
-var DOUBLE_TAP_MS = 250;
-function hasAction(action) {
-  return action !== void 0 && action.action !== "none";
-}
-function isTappable(config) {
-  return config.tap_action === void 0 || hasAction(config.tap_action) || hasAction(config.hold_action) || hasAction(config.double_tap_action);
-}
-var GestureDetector = class {
-  constructor(config, fire) {
-    this.config = config;
-    this.fire = fire;
-    this.held = false;
-  }
-  pointerDown(event) {
-    this.held = false;
-    clearTimeout(this.holdTimer);
-    if (event.button === 0 && hasAction(this.config()?.hold_action)) {
-      this.holdTimer = setTimeout(() => {
-        this.held = true;
-        this.fire("hold");
-      }, HOLD_MS);
-    }
-  }
-  pointerUp() {
-    clearTimeout(this.holdTimer);
-  }
-  click() {
-    if (this.held) {
-      this.held = false;
-      return;
-    }
-    if (!hasAction(this.config()?.double_tap_action)) {
-      this.fire("tap");
-      return;
-    }
-    if (this.tapTimer !== void 0) {
-      clearTimeout(this.tapTimer);
-      this.tapTimer = void 0;
-      this.fire("double_tap");
-      return;
-    }
-    this.tapTimer = setTimeout(() => {
-      this.tapTimer = void 0;
-      this.fire("tap");
-    }, DOUBLE_TAP_MS);
-  }
-  dispose() {
-    clearTimeout(this.holdTimer);
-    clearTimeout(this.tapTimer);
-    this.tapTimer = void 0;
-  }
-};
-
 // src/data.ts
 var DAY_MS = 864e5;
 var WINTER_STARTS = 7;
@@ -660,9 +605,15 @@ function addDays(day, days) {
 function daysBetween(from, to) {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY_MS);
 }
+var zones = /* @__PURE__ */ new Map();
 function today(hass, now = /* @__PURE__ */ new Date()) {
   const zone = hass?.config?.time_zone;
-  return new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+  let format = zones.get(zone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+    zones.set(zone, format);
+  }
+  return format.format(now);
 }
 function averageOn(average, day, back = 0) {
   for (let offset = 0; offset <= back; offset++) {
@@ -1013,10 +964,10 @@ function axis(frame, today2, texts) {
 var CARD_VERSION = "2.0.0";
 
 // src/editor-parts.ts
-function helperOf(text, name) {
+function helperOf(text, name, title = "") {
   const key = `editor.${name}_helper`;
   const helper = text(key);
-  return helper === key ? void 0 : helper;
+  return helper === key ? void 0 : helper.replace("{title}", () => title);
 }
 function dropdown(name, values, text) {
   return {
@@ -1027,18 +978,6 @@ function dropdown(name, values, text) {
 }
 function layoutField(layouts, text) {
   return dropdown("layout", layouts, text);
-}
-function interactionsSection() {
-  return {
-    type: "expandable",
-    name: "interactions",
-    flatten: true,
-    schema: [
-      { name: "tap_action", selector: { ui_action: { default_action: "more-info" } } },
-      { name: "hold_action", selector: { ui_action: { default_action: "none" } } },
-      { name: "double_tap_action", selector: { ui_action: { default_action: "none" } } }
-    ]
-  };
 }
 var TYPING_MS = 350;
 function typedOnly(after, before, texts) {
@@ -1071,7 +1010,11 @@ var Typing = class {
 var en_default = {
   common: {
     name: "SYKE hydrology",
-    description: "A station's measurement against its long-term average, or the station's ice"
+    description: "A station's measurement against its long-term average, or the station's ice",
+    choose_entity: "Select a SYKE hydrology sensor in the card's settings",
+    no_entity: "Sensor not found",
+    wrong_entity: "The selected sensor is not a SYKE hydrology sensor",
+    unavailable: "The station's data is not available right now"
   },
   card: {
     today: "today",
@@ -1135,18 +1078,16 @@ var en_default = {
     freezes_short: "freezes avg. {day}"
   },
   error: {
-    invalid_configuration: "Choose a sensor of SYKE hydrology",
+    invalid_configuration: "Invalid configuration",
     removed_options: "These options are no longer used, {options}. Remove them. The README's upgrade section has more.",
     invalid_layout: "layout is either full or line",
     invalid_icon_mode: "icon_mode is either auto or custom",
+    invalid_icon_color: "icon_color is either true or false",
     invalid_chart: "chart is either average or difference",
     invalid_days_back: "days_back is a whole number from 7 to 365",
     invalid_days_ahead: "days_ahead is a whole number from 0 to 365",
     invalid_chart_rows: "chart_rows is a whole number from 1 to 8",
-    invalid_height: "height is the card's height in pixels, a number above zero",
-    entity_not_found: "Sensor {entity} was not found",
-    not_supported: "The card doesn't draw {entity}",
-    fetch_failed: "Couldn't get the data. Trying again in a minute."
+    invalid_height: "height is the card's height in pixels, a number above zero"
   },
   editor: {
     layout: "Layout",
@@ -1160,6 +1101,7 @@ var en_default = {
     icon_mode_custom: "Custom",
     icon: "Custom icon",
     icon_helper: "Left empty, no icon is shown",
+    icon_color: "Colour the icon by state",
     entity: "Sensor",
     entity_helper: "A measurement's sensor or its average, or any of the station's ice sensors",
     chart: "Chart",
@@ -1172,11 +1114,7 @@ var en_default = {
     chart_rows_helper: "Rows mean the rows of a sections view",
     show_tiles: "Show the figures to compare with",
     show_layers: "Show the ice's layers",
-    show_season: "Show the freeze-up and the break-up",
-    interactions: "Interactions",
-    tap_action: "Tap",
-    hold_action: "Hold",
-    double_tap_action: "Double tap"
+    show_season: "Show the freeze-up and the break-up"
   },
   tooltip: {
     chart: "Chart. The arrow keys move the day, Escape closes.",
@@ -1192,7 +1130,11 @@ var en_default = {
 var fi_default = {
   common: {
     name: "SYKE-hydrologia",
-    description: "Aseman mittaus pitk\xE4n aikav\xE4lin keskiarvoa vasten, tai aseman j\xE4\xE4tilanne"
+    description: "Aseman mittaus pitk\xE4n aikav\xE4lin keskiarvoa vasten, tai aseman j\xE4\xE4tilanne",
+    choose_entity: "Valitse SYKE-hydrologian anturi kortin asetuksista",
+    no_entity: "Anturia ei l\xF6ydy",
+    wrong_entity: "Valittu anturi ei ole SYKE-hydrologian anturi",
+    unavailable: "Aseman tiedot eiv\xE4t ole juuri nyt saatavilla"
   },
   card: {
     today: "t\xE4n\xE4\xE4n",
@@ -1256,18 +1198,16 @@ var fi_default = {
     freezes_short: "j\xE4\xE4tyy ka. {day}"
   },
   error: {
-    invalid_configuration: "Valitse SYKE-hydrologian anturi",
+    invalid_configuration: "Virheellinen konfiguraatio",
     removed_options: "N\xE4m\xE4 asetukset eiv\xE4t ole en\xE4\xE4 k\xE4yt\xF6ss\xE4, {options}. Poista ne. Lis\xE4tietoja README:n p\xE4ivitysosiosta.",
     invalid_layout: "layout on joko full tai line",
     invalid_icon_mode: "icon_mode on joko auto tai custom",
+    invalid_icon_color: "icon_color on joko true tai false",
     invalid_chart: "chart on joko average tai difference",
     invalid_days_back: "days_back on kokonaisluku v\xE4lilt\xE4 7\u2013365",
     invalid_days_ahead: "days_ahead on kokonaisluku v\xE4lilt\xE4 0\u2013365",
     invalid_chart_rows: "chart_rows on kokonaisluku v\xE4lilt\xE4 1\u20138",
-    invalid_height: "height on kortin korkeus pikselein\xE4, nollaa suurempi luku",
-    entity_not_found: "Anturia {entity} ei l\xF6ydy",
-    not_supported: "Kortti ei piirr\xE4 anturia {entity}",
-    fetch_failed: "Tietoja ei saatu. Yritet\xE4\xE4n uudelleen minuutin p\xE4\xE4st\xE4."
+    invalid_height: "height on kortin korkeus pikselein\xE4, nollaa suurempi luku"
   },
   editor: {
     layout: "Asettelu",
@@ -1281,6 +1221,7 @@ var fi_default = {
     icon_mode_custom: "Oma",
     icon: "Oma kuvake",
     icon_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 kuvaketta ei n\xE4ytet\xE4",
+    icon_color: "V\xE4rit\xE4 kuvake tilan mukaan",
     entity: "Anturi",
     entity_helper: "Mittauksen anturi tai sen keskiarvo, tai jokin aseman j\xE4\xE4antureista",
     chart: "Kaavio",
@@ -1293,11 +1234,7 @@ var fi_default = {
     chart_rows_helper: "Riveill\xE4 tarkoitetaan osiot-n\xE4kym\xE4n rivej\xE4",
     show_tiles: "N\xE4yt\xE4 vertailuluvut",
     show_layers: "N\xE4yt\xE4 j\xE4\xE4n kerrokset",
-    show_season: "N\xE4yt\xE4 j\xE4\xE4tyminen ja j\xE4\xE4nl\xE4ht\xF6",
-    interactions: "Toiminnot",
-    tap_action: "Napautus",
-    hold_action: "Pitk\xE4 painallus",
-    double_tap_action: "Kaksoisnapautus"
+    show_season: "N\xE4yt\xE4 j\xE4\xE4tyminen ja j\xE4\xE4nl\xE4ht\xF6"
   },
   tooltip: {
     chart: "Kaavio. Nuolin\xE4pp\xE4imet siirt\xE4v\xE4t p\xE4iv\xE4\xE4, Esc sulkee.",
@@ -1429,12 +1366,24 @@ function measurementOf(hass, entity) {
 function isIce(hass, entity) {
   return ICE_KEYS.includes(measurementOf(hass, entity) ?? "");
 }
+var found = /* @__PURE__ */ new WeakMap();
 function stationEntities(hass, entity) {
-  const device = hass?.entities?.[entity]?.device_id;
-  const others = device ? Object.values(hass?.entities ?? {}).flatMap(
-    (entry) => entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : []
-  ) : [];
-  return [entity, ...others];
+  const entities = hass?.entities;
+  const device = entities?.[entity]?.device_id;
+  if (!entities || !device) {
+    return [entity];
+  }
+  const stations = found.get(entities) ?? /* @__PURE__ */ new Map();
+  found.set(entities, stations);
+  let station = stations.get(entity);
+  if (!station) {
+    const others = Object.values(entities).flatMap(
+      (entry) => entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : []
+    );
+    station = [entity, ...others];
+    stations.set(entity, station);
+  }
+  return station;
 }
 function stationSensor(hass, entity, key) {
   return stationEntities(hass, entity).find((id) => hass?.entities?.[id]?.translation_key === key);
@@ -1466,6 +1415,7 @@ function iconModeOf(config) {
 // src/editor.ts
 var DEFAULTS = {
   layout: "full",
+  icon_color: true,
   chart: "average",
   chart_rows: CHART_ROWS.preferred,
   show_tiles: true,
@@ -1503,11 +1453,14 @@ var SykeHydrologyCardEditor = class extends i4 {
       selector: { number: { min: least, max: most, step: 1, mode: "box" } }
     });
     const part = (name) => ({ name, selector: { boolean: {} } });
+    const custom = iconModeOf(this.config) === "custom";
     return [
       layoutField(LAYOUTS, text),
       { name: "title", selector: { text: {} } },
       dropdown("icon_mode", ICON_MODES, text),
-      ...iconModeOf(this.config) === "custom" ? [{ name: "icon", selector: { icon: {} } }] : [],
+      ...custom ? [{ name: "icon", selector: { icon: {} } }] : [],
+      // Only the ice has a state that colours the icon.
+      ...ice && (!custom || this.config.icon) ? [part("icon_color")] : [],
       { name: "entity", required: true, selector: { entity: { filter: [{ integration: "syke_hydrology" }] } } },
       // The ice and a snow course are always drawn against the average.
       ...ice || snow ? [] : [dropdown("chart", CHARTS, text)],
@@ -1515,8 +1468,7 @@ var SykeHydrologyCardEditor = class extends i4 {
       // The difference has nothing ahead of today.
       ...ice || !snow && this.config.chart === "difference" ? [] : [count("days_ahead", DAYS_AHEAD)],
       count("chart_rows", { least: ice ? CHART_ROWS.leastIce : CHART_ROWS.least, most: CHART_ROWS.most }),
-      ...ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")],
-      interactionsSection()
+      ...ice ? [part("show_layers"), part("show_season")] : [part("show_tiles")]
     ];
   }
   isSnow() {
@@ -1840,6 +1792,205 @@ var lookTip = /* @__PURE__ */ (() => i`
         display: none;
     }
 `)();
+var PROBLEM_ICONS = {
+  /** Nothing has been chosen in the card's settings yet. */
+  setup: "mdi:cog-outline",
+  /** What is chosen doesn't exist, or the card can't draw it. */
+  missing: "mdi:help-circle-outline",
+  /** It exists, but has no data right now. */
+  unavailable: "mdi:cloud-off-outline"
+};
+var IDS_GAP_PX = 6;
+var IDS_EDGE_PX = 8;
+var lookMessage = /* @__PURE__ */ (() => i`
+    .look-message {
+        flex: none;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+        font-size: 13px;
+        line-height: 18px;
+        color: var(--secondary-text-color);
+        --mdc-icon-size: 20px;
+    }
+
+    .look-message > ha-icon {
+        flex: none;
+        display: flex;
+    }
+
+    .look-message-text {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+
+    .look-header + .look-message:not(.look-middle) {
+        margin-top: 8px;
+    }
+
+    .look-message.look-middle {
+        flex: 1 1 auto;
+        box-sizing: border-box;
+        justify-content: center;
+        text-align: center;
+    }
+
+    .look-message.look-middle:not(.look-beside) {
+        flex-direction: column;
+        gap: 6px;
+        --mdc-icon-size: 24px;
+    }
+
+    .look-plot > .look-message.look-middle {
+        position: absolute;
+        inset: 0;
+        padding: 0 12px;
+    }
+
+    /* Beside its icon the text has one line, and the button after it stays whole. */
+    .look-message.look-beside .look-message-text {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+    }
+
+    .look-message.look-beside .look-message-words {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* A 24 px target that leaves the line 18 px high. */
+    .look-ids-button {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        box-sizing: border-box;
+        width: 24px;
+        height: 24px;
+        margin: -3px 0;
+        padding: 0;
+        border: 0;
+        border-radius: 50%;
+        vertical-align: middle;
+        line-height: 0;
+        background: none;
+        color: inherit;
+        cursor: pointer;
+        --mdc-icon-size: 16px;
+    }
+
+    .look-ids-button ha-icon {
+        display: flex;
+    }
+
+    .look-ids-button.look-pinned {
+        background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+    }
+
+    .look-ids-button:focus-visible {
+        outline: 2px solid var(--primary-color);
+    }
+
+    @media (hover: hover) {
+        .look-ids-button:hover {
+            background: color-mix(in srgb, var(--secondary-text-color) 16%, transparent);
+        }
+    }
+
+    /* The tooltip's box, in the top layer, where no card clips it. */
+    .look-ids {
+        position: fixed;
+        inset: auto;
+        margin: 0;
+        box-sizing: border-box;
+        max-width: calc(100vw - 16px);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--divider-color, rgba(127, 127, 127, 0.25));
+        background: var(--card-background-color, #fff);
+        box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+        color: var(--primary-text-color);
+        font-size: 11px;
+        line-height: 15px;
+        text-align: start;
+        overflow-wrap: anywhere;
+        user-select: text;
+    }
+`)();
+var shownIds;
+function hideIds() {
+  shownIds?.togglePopover(false);
+}
+function showIds(button) {
+  const popup = button.nextElementSibling;
+  popup.togglePopover(true);
+  const at = button.getBoundingClientRect();
+  const { offsetWidth: width, offsetHeight: height } = popup;
+  const left = Math.min(at.left + at.width / 2 - width / 2, window.innerWidth - width - IDS_EDGE_PX);
+  const above = at.top - IDS_GAP_PX - height;
+  popup.style.left = `${Math.max(left, IDS_EDGE_PX)}px`;
+  popup.style.top = `${above >= IDS_EDGE_PX ? above : at.bottom + IDS_GAP_PX}px`;
+  shownIds = popup;
+  window.addEventListener("scroll", hideIds, true);
+}
+function enterIds(event) {
+  const button = event.currentTarget;
+  button.popoverTargetElement = button.nextElementSibling;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) showIds(button);
+}
+function leaveIds(event) {
+  const button = event.currentTarget;
+  if (event.pointerType === "mouse" && !button.classList.contains("look-pinned")) {
+    button.nextElementSibling.togglePopover(false);
+  }
+}
+function pinIds(event) {
+  event.preventDefault();
+  event.stopPropagation();
+  const button = event.currentTarget;
+  if (button.classList.toggle("look-pinned")) showIds(button);
+  else button.nextElementSibling.togglePopover(false);
+}
+function closingIds(event) {
+  if (event.newState !== "closed") return;
+  const popup = event.currentTarget;
+  popup.previousElementSibling?.classList.remove("look-pinned");
+  if (shownIds === popup) {
+    shownIds = void 0;
+    window.removeEventListener("scroll", hideIds, true);
+  }
+}
+function idsInfo(ids) {
+  return b2`<button
+            class="look-ids-button"
+            type="button"
+            aria-label=${ids.join(", ")}
+            @pointerenter=${enterIds}
+            @pointerleave=${leaveIds}
+            @click=${pinIds}
+        >
+            <ha-icon icon="mdi:information-outline"></ha-icon>
+        </button>
+        <div class="look-ids" popover="auto" @beforetoggle=${closingIds} @click=${(event) => event.stopPropagation()}>
+            ${ids.map((id) => b2`<div>${id}</div>`)}
+        </div>`;
+}
+function message(classes, icon, text, ids) {
+  return b2`<div class="look-message ${classes}">
+        <ha-icon icon=${icon}></ha-icon>
+        <div class="look-message-text">
+            <span class="look-message-words" title=${classes.includes("look-beside") ? text : A}>${text}</span>
+            ${ids.length ? idsInfo(ids) : A}
+        </div>
+    </div>`;
+}
+function problem(kind, text, { ids = [], beside = false } = {}) {
+  return message(beside ? "look-middle look-beside" : "look-middle", PROBLEM_ICONS[kind], text, ids);
+}
 var DIALOG_MIN_PX = 320;
 var DIALOG_EDGE_PX = 8;
 var lookDialog = /* @__PURE__ */ (() => i`
@@ -1849,6 +2000,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
         margin: 0;
         box-sizing: border-box;
         flex-direction: column;
+        /* The browser's own limit leaves a dialog narrower than its card in a narrow window. */
+        max-width: none;
         max-height: min(70vh, 480px);
         border: 1px solid var(--ha-card-border-color, var(--divider-color, #e0e0e0));
         border-radius: var(--ha-card-border-radius, 12px);
@@ -1871,6 +2024,31 @@ var lookDialog = /* @__PURE__ */ (() => i`
         background: rgba(0, 0, 0, 0.2);
     }
 
+    /* A dialog over a whole card dims that card alone. The backdrop stays, clear, as it takes the clicks beside it. */
+    .look-dims {
+        position: relative;
+    }
+
+    .look-dims dialog::backdrop {
+        background: none;
+    }
+
+    .look-dims:has(dialog:modal)::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        border-radius: inherit;
+        background: rgba(0, 0, 0, 0.6);
+        animation: look-dim-in var(--ha-animation-duration-normal, 250ms) ease;
+    }
+
+    @keyframes look-dim-in {
+        from {
+            opacity: 0;
+        }
+    }
+
     @keyframes look-dialog-in {
         from {
             opacity: 0;
@@ -1879,7 +2057,8 @@ var lookDialog = /* @__PURE__ */ (() => i`
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .look-dialog {
+        .look-dialog,
+        .look-dims:has(dialog:modal)::after {
             animation: none;
         }
     }
@@ -1933,6 +2112,7 @@ var styles = [
   lookTip,
   lookLine,
   lookDialog,
+  lookMessage,
   i`
         :host {
             display: block;
@@ -2339,16 +2519,9 @@ var styles = [
             color: var(--secondary-text-color);
         }
 
-        .message {
-            position: absolute;
-            inset: 0;
-            display: grid;
-            place-content: center;
-            padding: var(--pad, 12px);
-            text-align: center;
-            font-size: 13px;
-            line-height: 18px;
-            color: var(--secondary-text-color);
+        ha-card > .look-message {
+            height: 100%;
+            padding: 0 12px;
         }
 
         /* ---- The line and the whole card over it ---- */
@@ -2361,7 +2534,6 @@ var styles = [
         /* As wide as the card and as high as the window lets it be. */
         .look-dialog {
             padding: 0;
-            max-width: none;
             max-height: calc(100dvh - 16px);
             overflow: auto;
         }
@@ -2405,8 +2577,6 @@ var SykeHydrologyCard = class extends i4 {
     this.size = { width: 0, height: 0 };
     this.lineFit = { rest: "words", label: true };
     this.failures = 0;
-    /** One for each sensor, so quick taps on two parts aren't a double tap on either. */
-    this.gestures = /* @__PURE__ */ new Map();
     this.resizes = typeof ResizeObserver === "undefined" ? void 0 : new ResizeObserver(() => this.measure());
     this.pointAt = (event) => {
       if (this.chart) {
@@ -2482,8 +2652,11 @@ var SykeHydrologyCard = class extends i4 {
     const fail = (key, replacements) => {
       throw new Error(translate(browserLanguage(), `error.${key}`, replacements));
     };
-    if (!config?.entity || typeof config.entity !== "string") {
+    if (config.entity != null && typeof config.entity !== "string") {
       fail("invalid_configuration");
+    }
+    if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+      fail("invalid_icon_color");
     }
     const removed = removedOptions(config);
     if (removed.length) {
@@ -2540,8 +2713,6 @@ var SykeHydrologyCard = class extends i4 {
     super.disconnectedCallback();
     this.resizes?.disconnect();
     this.observed = void 0;
-    this.gestures.forEach((gestures) => gestures.dispose());
-    this.gestures.clear();
     if (this.retry !== void 0) {
       this.stopRetry();
       this.fetchedFor = void 0;
@@ -2624,10 +2795,10 @@ var SykeHydrologyCard = class extends i4 {
       this.failures += 1;
       const code = error?.code;
       if (code === "not_supported" || code === "not_found") {
-        this.error = this.text("error.not_supported", { entity });
+        this.error = "wrong";
         return;
       }
-      this.error = this.text("error.fetch_failed");
+      this.error = "unavailable";
       this.retry = window.setTimeout(() => {
         this.retry = void 0;
         this.fetchedFor = void 0;
@@ -2648,21 +2819,23 @@ var SykeHydrologyCard = class extends i4 {
     const parts = partsOf(this.hass, config);
     const height = heightPx(config, parts, this.layout === "grid");
     const card = (content) => b2`<ha-card style="height: ${height}px">${content}</ha-card>`;
-    const message = this.hass.states[config.entity] ? (
-      // Data already drawn is worth more than the news that it couldn't be read again. But the ice may have weakened
-      // since, so it is kept over one failure only.
-      data && (data.kind !== "ice" || this.failures < 2) ? void 0 : this.error
-    ) : this.text("error.entity_not_found", { entity: config.entity });
-    if (message) {
-      return card(b2`<div class="message">${message}</div>`);
+    const line = this.isLine();
+    const trouble = this.trouble(line);
+    const reading = trouble || !data ? void 0 : data.kind === "ice" ? this.iceReading(data) : this.measurementReading(data);
+    if (line) {
+      return b2`${card(trouble ?? (reading ? this.line(reading) : A))}
+                <dialog
+                    class="look-dialog"
+                    aria-label=${reading?.title || reading?.main || A}
+                    @close=${this.wholeClosed}
+                    @click=${this.wholeClicked}
+                ></dialog>`;
     }
-    if (!data) {
+    if (trouble) {
+      return card(b2`<div class="card">${this.ownHeader()} ${trouble}</div>`);
+    }
+    if (!data || !reading) {
       return card(A);
-    }
-    const reading = data.kind === "ice" ? this.iceReading(data) : this.measurementReading(data);
-    if (this.isLine()) {
-      return b2`${card(this.line(reading))}
-                <dialog class="look-dialog" aria-label=${reading.title} @close=${this.wholeClosed} @click=${this.wholeClicked}></dialog>`;
     }
     return card(
       b2`<div class="card">
@@ -2671,19 +2844,50 @@ var SykeHydrologyCard = class extends i4 {
             </div>`
     );
   }
+  /** Why there is nothing to draw, if there isn't. */
+  trouble(beside) {
+    const { entity } = this.config;
+    if (!entity) {
+      return problem("setup", this.text("common.choose_entity"), { beside });
+    }
+    if (!this.hass?.states[entity]) {
+      return problem("missing", this.text("common.no_entity"), { ids: [entity], beside });
+    }
+    if (!this.error || this.data && (this.data.kind !== "ice" || this.failures < 2)) {
+      return void 0;
+    }
+    return this.error === "wrong" ? problem("missing", this.text("common.wrong_entity"), { ids: [entity], beside }) : problem("unavailable", this.text("common.unavailable"), { beside });
+  }
+  /** The header over a problem, with only the icon and the title that the configuration itself has, and a dialog's button. */
+  ownHeader() {
+    const { config } = this;
+    const icon = config && iconModeOf(config) === "custom" && config.icon;
+    const own = this.heading("");
+    return icon || own || this.inDialog() ? b2`<div class="look-header">
+                  ${icon ? b2`<div class="look-disc"><ha-icon .icon=${icon}></ha-icon></div>` : A}
+                  <span class="look-title" title=${own || A}>${own}</span>
+                  ${this.closeButton()}
+              </div>` : A;
+  }
+  /** Whether this is the whole card in a line's dialog, which then has the dialog's close button in its header. */
+  inDialog() {
+    return this.hasAttribute("in-dialog");
+  }
+  closeButton() {
+    return this.inDialog() ? b2`<button
+                  class="close"
+                  title=${this.text("card.close")}
+                  aria-label=${this.text("card.close")}
+                  @click=${() => this.closest("dialog")?.close()}
+              >
+                  <ha-icon icon="mdi:close"></ha-icon>
+              </button>` : A;
+  }
   header(reading) {
     return b2`<div class="look-header">
                 ${this.disc(reading)}
                 <span class="look-title" title=${reading.title}>${reading.title}</span>
-                ${this.tappable(reading.entity, "reading", reading.value)}
-                ${this.hasAttribute("in-dialog") ? b2`<button
-                              class="close"
-                              title=${this.text("card.close")}
-                              aria-label=${this.text("card.close")}
-                              @click=${() => this.closest("dialog")?.close()}
-                          >
-                              <ha-icon icon="mdi:close"></ha-icon>
-                          </button>` : A}
+                ${this.tappable(reading.entity, "reading", reading.value)} ${this.closeButton()}
             </div>
             <div class="look-sub ${reading.old ? "old" : ""}">
                 <div class="told" title=${reading.sub.join(" \xB7 ")}>
@@ -2699,7 +2903,8 @@ var SykeHydrologyCard = class extends i4 {
     if (custom && !this.config?.icon) {
       return A;
     }
-    return b2`<div class="look-disc" style=${reading.color ? `--look-state: ${reading.color}` : A}>
+    const color = this.config?.icon_color !== false && reading.color;
+    return b2`<div class="look-disc" style=${color ? `--look-state: ${color}` : A}>
             ${custom ? b2`<ha-icon .icon=${this.config?.icon}></ha-icon>` : reading.icon}
         </div>`;
   }
@@ -2707,51 +2912,29 @@ var SykeHydrologyCard = class extends i4 {
   heading(byDefault) {
     return this.config?.title ? this.config.title.trim() : byDefault;
   }
-  /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+  /** A part that stands for a sensor, which a tap opens. */
   tappable(entity, classes, content) {
-    if (!entity || !isTappable(this.config ?? {})) {
+    if (!entity) {
       return b2`<div class=${classes}>${content}</div>`;
     }
-    const gestures = this.gesturesFor(entity);
+    const open = () => this.moreInfo(entity);
     return b2`<div
             class=${classes}
             role="button"
             tabindex="0"
-            @pointerdown=${(event) => gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => gestures.pointerUp()}
-            @click=${() => gestures.click()}
+            @click=${open}
             @keydown=${(event) => {
       if (event.key === "Enter" || event.key === " ") {
         event.preventDefault();
-        gestures.click();
+        open();
       }
     }}
         >
             ${content}
         </div>`;
   }
-  gesturesFor(entity) {
-    let detector = this.gestures.get(entity);
-    if (!detector) {
-      detector = new GestureDetector(
-        () => this.config,
-        (gesture) => this.act(entity, gesture)
-      );
-      this.gestures.set(entity, detector);
-    }
-    return detector;
-  }
-  act(entity, gesture) {
-    const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-    this.dispatchEvent(
-      new CustomEvent("hass-action", {
-        detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-        bubbles: true,
-        composed: true
-      })
-    );
+  moreInfo(entityId) {
+    this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
   // ---- A measurement ----
   measurementReading(data) {
@@ -2809,11 +2992,11 @@ var SykeHydrologyCard = class extends i4 {
     };
   }
   againstAverage(data, point) {
-    const found = this.differenceOf(data, point);
-    if (!found) {
+    const found2 = this.differenceOf(data, point);
+    if (!found2) {
       return void 0;
     }
-    return found.value === 0 ? this.text("card.at_average") : this.text(found.value > 0 ? "card.above" : "card.below", { value: found.plain });
+    return found2.value === 0 ? this.text("card.at_average") : this.text(found2.value > 0 ? "card.above" : "card.below", { value: found2.plain });
   }
   /**
    * The average of the reading's day, and for a daily measurement its change over a week and the value a year ago. The
