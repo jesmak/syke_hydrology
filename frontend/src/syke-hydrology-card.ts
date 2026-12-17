@@ -9,8 +9,6 @@ import { LitElement, html, nothing, svg } from "lit";
 import type { PropertyValues, TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 
-import { GestureDetector, isTappable } from "./actions";
-import type { Gesture } from "./actions";
 import { CLASS_COLORS, CLASS_ICONS, averageChart, axis, dayAt, differenceChart, winterChart, winterSpan, xOf } from "./charts";
 import type { ChartFrame, Drawn, WinterPoint } from "./charts";
 import { CARD_VERSION } from "./const";
@@ -43,7 +41,7 @@ import "./editor";
 import { formatDay, formatFullDay, formatNumber, languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, measureLine, placeDialog } from "./look";
+import { lineRest, measureLine, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import { cardEntities, partsOf, stationEntities, stationSensor } from "./sensors";
 import { heightPx, removedOptions, rowsOf, validCount, validHeight } from "./size";
@@ -75,7 +73,7 @@ interface Chart extends Drawn {
 /** What the header and the line say of the reading. */
 interface Reading {
     icon: TemplateResult;
-    /** The state's colour, for the icon's disc. */
+    /** The colour of what the ice bears, for the icon's disc. */
     color?: string;
     title: string;
     /** The title on the line layout, where it is the reading itself. */
@@ -97,7 +95,8 @@ export class SykeHydrologyCard extends LitElement {
     @property({ attribute: false }) public layout?: string;
     @state() private config?: SykeCardConfig;
     @state() private data?: CardData;
-    @state() private error?: string;
+    /** Why there is no data: the sensor isn't one the card draws, or the integration didn't answer. */
+    @state() private error?: "wrong" | "unavailable";
     /** The day of the chart pointed at. */
     @state() private hover?: Day;
     /** The plot's inside, in pixels. */
@@ -114,8 +113,6 @@ export class SykeHydrologyCard extends LitElement {
     @state() private failures = 0;
     private observed?: Element;
     private inner?: SykeHydrologyCard;
-    /** One for each sensor, so quick taps on two parts aren't a double tap on either. */
-    private readonly gestures = new Map<string, GestureDetector>();
     private readonly resizes = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => this.measure());
 
     public static getConfigElement(): HTMLElement {
@@ -131,8 +128,11 @@ export class SykeHydrologyCard extends LitElement {
         const fail = (key: string, replacements?: Record<string, string>) => {
             throw new Error(translate(browserLanguage(), `error.${key}`, replacements));
         };
-        if (!config?.entity || typeof config.entity !== "string") {
+        if (config.entity != null && typeof config.entity !== "string") {
             fail("invalid_configuration");
+        }
+        if (config.icon_color != null && typeof config.icon_color !== "boolean") {
+            fail("invalid_icon_color");
         }
         const removed = removedOptions(config);
         if (removed.length) {
@@ -197,8 +197,6 @@ export class SykeHydrologyCard extends LitElement {
         super.disconnectedCallback();
         this.resizes?.disconnect();
         this.observed = undefined;
-        this.gestures.forEach((gestures) => gestures.dispose());
-        this.gestures.clear();
         if (this.retry !== undefined) {
             this.stopRetry();
             this.fetchedFor = undefined;
@@ -298,10 +296,10 @@ export class SykeHydrologyCard extends LitElement {
             this.failures += 1;
             const code = (error as { code?: string })?.code;
             if (code === "not_supported" || code === "not_found") {
-                this.error = this.text("error.not_supported", { entity });
+                this.error = "wrong";
                 return;
             }
-            this.error = this.text("error.fetch_failed");
+            this.error = "unavailable";
             this.retry = window.setTimeout(() => {
                 this.retry = undefined;
                 this.fetchedFor = undefined;
@@ -325,23 +323,23 @@ export class SykeHydrologyCard extends LitElement {
         const parts = partsOf(this.hass, config);
         const height = heightPx(config, parts, this.layout === "grid");
         const card = (content: TemplateResult | typeof nothing) => html`<ha-card style="height: ${height}px">${content}</ha-card>`;
-        const message = this.hass.states[config.entity]
-            ? // Data already drawn is worth more than the news that it couldn't be read again. But the ice may have weakened
-              // since, so it is kept over one failure only.
-              data && (data.kind !== "ice" || this.failures < 2)
-                ? undefined
-                : this.error
-            : this.text("error.entity_not_found", { entity: config.entity });
-        if (message) {
-            return card(html`<div class="message">${message}</div>`);
+        const line = this.isLine();
+        const trouble = this.trouble(line);
+        const reading = trouble || !data ? undefined : data.kind === "ice" ? this.iceReading(data) : this.measurementReading(data);
+        if (line) {
+            return html`${card(trouble ?? (reading ? this.line(reading) : nothing))}
+                <dialog
+                    class="look-dialog"
+                    aria-label=${reading?.title || reading?.main || nothing}
+                    @close=${this.wholeClosed}
+                    @click=${this.wholeClicked}
+                ></dialog>`;
         }
-        if (!data) {
+        if (trouble) {
+            return card(html`<div class="card">${this.ownHeader()} ${trouble}</div>`);
+        }
+        if (!data || !reading) {
             return card(nothing);
-        }
-        const reading = data.kind === "ice" ? this.iceReading(data) : this.measurementReading(data);
-        if (this.isLine()) {
-            return html`${card(this.line(reading))}
-                <dialog class="look-dialog" aria-label=${reading.title} @close=${this.wholeClosed} @click=${this.wholeClicked}></dialog>`;
         }
         return card(
             html`<div class="card">
@@ -357,23 +355,62 @@ export class SykeHydrologyCard extends LitElement {
         );
     }
 
+    /** Why there is nothing to draw, if there isn't. */
+    private trouble(beside: boolean): TemplateResult | undefined {
+        const { entity } = this.config!;
+        if (!entity) {
+            return problem("setup", this.text("common.choose_entity"), { beside });
+        }
+        if (!this.hass?.states[entity]) {
+            return problem("missing", this.text("common.no_entity"), { ids: [entity], beside });
+        }
+        // Data already drawn is worth more than the news that it couldn't be read again. But the ice may have weakened
+        // since, so it is kept over one failure only.
+        if (!this.error || (this.data && (this.data.kind !== "ice" || this.failures < 2))) {
+            return undefined;
+        }
+        return this.error === "wrong"
+            ? problem("missing", this.text("common.wrong_entity"), { ids: [entity], beside })
+            : problem("unavailable", this.text("common.unavailable"), { beside });
+    }
+
+    /** The header over a problem, with only the icon and the title that the configuration itself has, and a dialog's button. */
+    private ownHeader(): TemplateResult | typeof nothing {
+        const { config } = this;
+        const icon = config && iconModeOf(config) === "custom" && config.icon;
+        const own = this.heading("");
+        return icon || own || this.inDialog()
+            ? html`<div class="look-header">
+                  ${icon ? html`<div class="look-disc"><ha-icon .icon=${icon}></ha-icon></div>` : nothing}
+                  <span class="look-title" title=${own || nothing}>${own}</span>
+                  ${this.closeButton()}
+              </div>`
+            : nothing;
+    }
+
+    /** Whether this is the whole card in a line's dialog, which then has the dialog's close button in its header. */
+    private inDialog(): boolean {
+        return this.hasAttribute("in-dialog");
+    }
+
+    private closeButton(): TemplateResult | typeof nothing {
+        return this.inDialog()
+            ? html`<button
+                  class="close"
+                  title=${this.text("card.close")}
+                  aria-label=${this.text("card.close")}
+                  @click=${() => this.closest("dialog")?.close()}
+              >
+                  <ha-icon icon="mdi:close"></ha-icon>
+              </button>`
+            : nothing;
+    }
+
     private header(reading: Reading): TemplateResult {
         return html`<div class="look-header">
                 ${this.disc(reading)}
                 <span class="look-title" title=${reading.title}>${reading.title}</span>
-                ${this.tappable(reading.entity, "reading", reading.value)}
-                ${
-                    this.hasAttribute("in-dialog")
-                        ? html`<button
-                              class="close"
-                              title=${this.text("card.close")}
-                              aria-label=${this.text("card.close")}
-                              @click=${() => this.closest("dialog")?.close()}
-                          >
-                              <ha-icon icon="mdi:close"></ha-icon>
-                          </button>`
-                        : nothing
-                }
+                ${this.tappable(reading.entity, "reading", reading.value)} ${this.closeButton()}
             </div>
             <div class="look-sub ${reading.old ? "old" : ""}">
                 <div class="told" title=${reading.sub.join(" · ")}>
@@ -391,7 +428,8 @@ export class SykeHydrologyCard extends LitElement {
         if (custom && !this.config?.icon) {
             return nothing;
         }
-        return html`<div class="look-disc" style=${reading.color ? `--look-state: ${reading.color}` : nothing}>
+        const color = this.config?.icon_color !== false && reading.color;
+        return html`<div class="look-disc" style=${color ? `--look-state: ${color}` : nothing}>
             ${custom ? html`<ha-icon .icon=${this.config?.icon}></ha-icon>` : reading.icon}
         </div>`;
     }
@@ -401,25 +439,21 @@ export class SykeHydrologyCard extends LitElement {
         return this.config?.title ? this.config.title.trim() : byDefault;
     }
 
-    /** A part that stands for a sensor, which a tap, a hold or a double tap acts on. */
+    /** A part that stands for a sensor, which a tap opens. */
     private tappable(entity: string | undefined, classes: string, content: TemplateResult): TemplateResult {
-        if (!entity || !isTappable(this.config ?? {})) {
+        if (!entity) {
             return html`<div class=${classes}>${content}</div>`;
         }
-        const gestures = this.gesturesFor(entity);
+        const open = () => this.moreInfo(entity);
         return html`<div
             class=${classes}
             role="button"
             tabindex="0"
-            @pointerdown=${(event: PointerEvent) => gestures.pointerDown(event)}
-            @pointerup=${() => gestures.pointerUp()}
-            @pointercancel=${() => gestures.pointerUp()}
-            @pointerleave=${() => gestures.pointerUp()}
-            @click=${() => gestures.click()}
+            @click=${open}
             @keydown=${(event: KeyboardEvent) => {
                 if (event.key === "Enter" || event.key === " ") {
                     event.preventDefault();
-                    gestures.click();
+                    open();
                 }
             }}
         >
@@ -427,27 +461,8 @@ export class SykeHydrologyCard extends LitElement {
         </div>`;
     }
 
-    private gesturesFor(entity: string): GestureDetector {
-        let detector = this.gestures.get(entity);
-        if (!detector) {
-            detector = new GestureDetector(
-                () => this.config,
-                (gesture) => this.act(entity, gesture),
-            );
-            this.gestures.set(entity, detector);
-        }
-        return detector;
-    }
-
-    private act(entity: string, gesture: Gesture): void {
-        const { tap_action, hold_action, double_tap_action } = this.config ?? {};
-        this.dispatchEvent(
-            new CustomEvent("hass-action", {
-                detail: { config: { entity, tap_action, hold_action, double_tap_action }, action: gesture },
-                bubbles: true,
-                composed: true,
-            }),
-        );
+    private moreInfo(entityId: string): void {
+        this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
     }
 
     // ---- A measurement ----

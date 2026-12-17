@@ -1,4 +1,4 @@
-import type { ActionConfig, LovelaceCardConfig } from "./hass";
+import type { LovelaceCardConfig } from "./hass";
 
 /** `full` is the whole card, `line` the reading on one row that opens the whole card. */
 export type Layout = "full" | "line";
@@ -21,13 +21,7 @@ export const DAYS_AHEAD = { least: 0, most: 365, preferred: 60 };
 /** The parts that can be left out: the tiles of a measurement, and the layers and the dates of the ice. */
 type Part = "show_tiles" | "show_layers" | "show_season";
 
-export interface ActionsConfig {
-    tap_action?: ActionConfig;
-    hold_action?: ActionConfig;
-    double_tap_action?: ActionConfig;
-}
-
-export interface SykeCardConfig extends LovelaceCardConfig, ActionsConfig, Partial<Record<Part, boolean>> {
+export interface SykeCardConfig extends LovelaceCardConfig, Partial<Record<Part, boolean>> {
     entity: string;
     layout?: Layout;
     /** Left out, the measurement's name, or what the ice bears. Only spaces is no title. */
@@ -35,6 +29,8 @@ export interface SykeCardConfig extends LovelaceCardConfig, ActionsConfig, Parti
     /** Left out, `custom` when there is an `icon`, otherwise `auto`. */
     icon_mode?: IconMode;
     icon?: string;
+    /** Whether the ice's icon takes the colour of what the ice bears, on by default. */
+    icon_color?: boolean;
     /** How a daily measurement is drawn: against its average year, or as its difference from it. */
     chart?: ChartKind;
     /** Left out, 90 and 60, or a snow course's by the season. Not used for the ice. */

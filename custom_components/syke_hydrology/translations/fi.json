@@ -42,6 +42,9 @@
       "already_configured": "Tämä asema on jo lisätty.",
       "cannot_connect": "Syken palveluun ei saatu yhteyttä. Yritä hetken päästä uudelleen.",
       "measurement_added": "Mittaus lisättiin asemalle {station}."
+    },
+    "create_entry": {
+      "default": "Hydrologiakortin resurssi on nyt lisätty. Päivitä selain, jotta kortti on käytettävissä ja näkyy korttivalitsimessa."
     }
   },
   "selector": {

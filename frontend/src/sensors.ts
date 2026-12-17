@@ -48,15 +48,30 @@ export function isIce(hass: HomeAssistant | undefined, entity: string | undefine
     return ICE_KEYS.includes(measurementOf(hass, entity) ?? "");
 }
 
-/** The sensor and the others of its station, found through its device in the registry. */
+/** Each registry's stations already looked up, by the sensor. */
+const found = new WeakMap<object, Map<string, string[]>>();
+
+/**
+ * The sensor and the others of its station, found through its device in the registry. They are looked up again only when
+ * the registry changes, as it can have thousands of entities and this is asked at every state change.
+ */
 export function stationEntities(hass: HomeAssistant | undefined, entity: string): string[] {
-    const device = hass?.entities?.[entity]?.device_id;
-    const others = device
-        ? Object.values(hass?.entities ?? {}).flatMap((entry) =>
-              entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : [],
-          )
-        : [];
-    return [entity, ...others];
+    const entities = hass?.entities;
+    const device = entities?.[entity]?.device_id;
+    if (!entities || !device) {
+        return [entity];
+    }
+    const stations = found.get(entities) ?? new Map<string, string[]>();
+    found.set(entities, stations);
+    let station = stations.get(entity);
+    if (!station) {
+        const others = Object.values(entities).flatMap((entry) =>
+            entry && entry.device_id === device && entry.entity_id !== entity ? [entry.entity_id] : [],
+        );
+        station = [entity, ...others];
+        stations.set(entity, station);
+    }
+    return station;
 }
 
 /** The station's sensor of the key, such as `freeze_up`. */
