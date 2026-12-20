@@ -98,6 +98,7 @@ export interface IceData {
     /** How many days a measurement is shown for. */
     window: number;
     years: string | null;
+    /** The measurements from the start of last winter on, oldest first. */
     measurements: IceMeasurement[];
     /** The long-term average bearing thickness of each calendar day. */
     average: Record<string, number>;

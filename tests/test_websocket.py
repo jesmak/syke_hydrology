@@ -14,8 +14,10 @@ from homeassistant.util import dt as dt_util
 from custom_components.syke_hydrology.api import Row
 from custom_components.syke_hydrology.averages import Averages
 from custom_components.syke_hydrology.const import CONF_CAR, CONF_WALKING
+from custom_components.syke_hydrology.coordinator import HISTORY
+from custom_components.syke_hydrology.sensor import history_of
 
-from .conftest import TODAY, station_entry
+from .conftest import TODAY, ice_rows, station_entry
 
 PREFIX = "sensor.esimerkkijarvi_laituri"
 
@@ -110,6 +112,20 @@ async def test_any_ice_sensor_comes_with_the_stations_ice(hass: HomeAssistant, h
     assert result["events"]["freeze_up"] == {"day": "2026-12-15", "average": 160, "season_start": 7}
     assert result["events"]["break_up"] == {"day": "2026-04-20", "average": 110, "season_start": 1}
     assert result["events"]["open_water_clear"] == {"day": None, "average": None, "season_start": 1}
+
+
+async def test_the_card_gets_the_whole_of_last_winter_and_the_statistics_a_year(hass: HomeAssistant, hass_ws_client, syke):
+    # Last winter started in July 2025, more than a year before today. The ice of the winter before it is not drawn.
+    syke.rows[9102] = ice_rows(date(2025, 6, 20), 30, 0, 30, 0) + ice_rows(date(2025, 12, 10), 12, 3, 15, 5) + syke.rows[9102]
+    await set_up(hass)
+    coordinator = hass.config_entries.async_entries("syke_hydrology")[0].runtime_data
+    # A refresh after the first reads only the last weeks again.
+    await coordinator.async_refresh()
+
+    result = (await ask(hass, await hass_ws_client(hass), f"{PREFIX}_ice_bearing_thickness"))["result"]
+    assert [m["day"] for m in result["measurements"]] == ["2025-12-10", "2027-01-20", "2027-02-01"]
+    for entity_id, _unit, days in history_of(hass, coordinator):
+        assert all(day >= TODAY - HISTORY for day, _value in days), entity_id
 
 
 @pytest.mark.parametrize("entity_id", ["sensor.not_ours", "binary_sensor.esimerkkijarvi_laituri_nothing"])

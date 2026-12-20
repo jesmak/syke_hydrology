@@ -40,6 +40,8 @@ class Point:
 class StationData:
     rows: dict[Quantity, list[Row]] = field(default_factory=dict)
     level: Level | None = None
+    # The ice rows from the start of last winter on, which can be more than a year back. Only the card draws them.
+    ice_since_last_winter: list[Row] = field(default_factory=list)
 
 
 def daily(rows: list[Row], kind: int | None = None) -> list[Point]:

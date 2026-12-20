@@ -1,7 +1,7 @@
 """What the hydrology card draws, for one of a station's sensors.
 
 A measurement's days for the past year and its long-term average for every calendar day, or the station's ice: the
-year's measurements with their layers, the bearing limits and the freeze-up and break-up dates with their averages.
+measurements of this winter and the last with their layers, the bearing limits and the freeze-up and break-up dates with their averages.
 The averages come from the integration's own store, so the card doesn't depend on what the recorder has kept.
 """
 
@@ -116,7 +116,7 @@ def ice_data(coordinator: SykeCoordinator) -> dict[str, Any]:
             "bearing": bearing(flags),
             "weak": WEAK_ICE in flags and flags.get(CLEAR_ICE) is None,
         }
-        for day, flags in ice_days(coordinator.data.rows.get(Quantity.ICE, [])).items()
+        for day, flags in ice_days(coordinator.data.ice_since_last_winter).items()
     ]
     events = coordinator.data.rows.get(Quantity.ICE_EVENTS, [])
     return {
