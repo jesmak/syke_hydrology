@@ -1,4 +1,4 @@
-"""What the hydrology card draws, for one of a station's sensors.
+"""What the hydrology card draws, for one of a station's sensors, and the snow load card for a place's.
 
 A measurement's days for the past year and its long-term average for every calendar day, or the station's ice: the
 measurements of this winter and the last with their layers, the bearing limits and the freeze-up and break-up dates with their averages.
@@ -7,6 +7,7 @@ The averages come from the integration's own store, so the card doesn't depend o
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import voluptuous as vol
@@ -15,8 +16,9 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 
-from .api import Quantity
+from .api import Quantity, Row, SykeError
 from .averages import YEARS
 from .const import (
     CONF_CAR,
@@ -33,6 +35,9 @@ from .coordinator import SykeCoordinator
 from .history import converted
 from .measurements import CLEAR_ICE, SNOW_ICE, SNOW_ON_ICE, TOTAL, WEAK_ICE, bearing, ice_days, latest_day
 from .sensor import BEARING_CLASS, DATES, MEASUREMENTS, WINDOW, SykeSensorDescription, average_key, native_unit
+from .snow_load import EARLIER_WINTERS, SnowLoadCoordinator, is_snow_load, winter_start
+
+_LOGGER = logging.getLogger(__name__)
 
 ICE_QUANTITIES = (Quantity.ICE, Quantity.ICE_EVENTS)
 ICE_KEYS = {BEARING_CLASS.key, "ice_measurement_old"}
@@ -41,6 +46,7 @@ ICE_KEYS = {BEARING_CLASS.key, "ice_measurement_old"}
 @callback
 def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, websocket_card)
+    websocket_api.async_register_command(hass, websocket_snow_load)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/card", vol.Required("entity_id"): cv.entity_id})
@@ -66,6 +72,60 @@ def websocket_card(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
         connection.send_error(msg["id"], websocket_api.ERR_NOT_SUPPORTED, f"The card doesn't draw {msg['entity_id']}")
         return
     connection.send_result(msg["id"], measurement_data(hass, registry, coordinator, description))
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/snow_load",
+        vol.Required("entity_id"): cv.entity_id,
+        vol.Optional("snow_course_entity"): cv.entity_id,
+        vol.Optional("earlier_winters", default=0): vol.All(int, vol.Range(min=0, max=EARLIER_WINTERS)),
+    }
+)
+@websocket_api.async_response
+async def websocket_snow_load(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    """The place's snow load by day over this winter, its forecast and the earlier winters asked for.
+
+    With a snow course's sensor, also what was measured there over the same winters, and the most there has ever been.
+    They are null when they can't be told, as the load itself still can.
+    """
+    entity = er.async_get(hass).async_get(msg["entity_id"])
+    entry = hass.config_entries.async_get_entry(entity.config_entry_id) if entity and entity.config_entry_id else None
+    if entity is None or entry is None or entity.platform != DOMAIN or not is_snow_load(entry):
+        connection.send_error(msg["id"], websocket_api.ERR_NOT_SUPPORTED, f"{msg['entity_id']} is not a snow load of {DOMAIN}")
+        return
+    if entry.state is not ConfigEntryState.LOADED:
+        connection.send_error(msg["id"], "not_loaded", f"The place of {msg['entity_id']} is not loaded")
+        return
+    coordinator: SnowLoadCoordinator = entry.runtime_data
+    # Once the forecast is too old to go by, there are only the days kept.
+    days = coordinator.kept if coordinator.today is None else coordinator.data
+    since = winter_start(dt_util.now().date(), msg["earlier_winters"])
+    rows = await _async_snow_course(hass, msg.get("snow_course_entity"))
+    readings = rows and [[row.day.isoformat(), row.value] for row in rows if row.value is not None]
+    connection.send_result(
+        msg["id"],
+        {
+            "days": [[day.isoformat(), load] for day, load in days.items() if day >= since],
+            "readings": readings and [reading for reading in readings if reading[0] >= since.isoformat()],
+            "highest": max(readings, key=lambda reading: reading[1]) if readings else None,
+        },
+    )
+
+
+async def _async_snow_course(hass: HomeAssistant, entity_id: str | None) -> list[Row] | None:
+    entity = er.async_get(hass).async_get(entity_id) if entity_id else None
+    entry = hass.config_entries.async_get_entry(entity.config_entry_id) if entity and entity.config_entry_id else None
+    if entity is None or entry is None or entity.platform != DOMAIN or is_snow_load(entry) or entry.state is not ConfigEntryState.LOADED:
+        return None
+    coordinator: SykeCoordinator = entry.runtime_data
+    if Quantity.SNOW_COURSE not in coordinator.quantities:
+        return None
+    try:
+        return await coordinator.async_snow_course()
+    except SykeError as err:
+        _LOGGER.warning("Could not read the earlier winters of %s: %s", entry.title, err)
+        return None
 
 
 def _years(coordinator: SykeCoordinator) -> str | None:

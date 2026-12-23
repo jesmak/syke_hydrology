@@ -1,7 +1,8 @@
 """SYKE hydrology: water levels, discharge, water temperature, ice and snow from the Finnish Environment Institute.
 
 Each config entry is one station with the measurements added at it, read by one coordinator. A station is the places
-Syke measures under one name in one municipality, each place one quantity.
+Syke measures under one name in one municipality, each place one quantity. A place with a snow load is an entry too,
+read from Syke's snow model.
 """
 
 from __future__ import annotations
@@ -18,27 +19,35 @@ from homeassistant.helpers.typing import ConfigType
 
 from . import long_term, websocket
 from .api import SykeError
-from .card import async_add_card_resource, async_remove_card_resource, async_serve_card
+from .card import async_add_card_resources, async_remove_card_resources, async_serve_cards
 from .const import DOMAIN
 from .coordinator import SykeConfigEntry, SykeCoordinator
 from .history import WRITE_AGAIN_AFTER, async_write_history
 from .sensor import entity_keys, history_of
+from .snow_load import async_remove_place, async_setup_place, is_snow_load
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.SENSOR]
+PLACE_PLATFORMS = [Platform.SENSOR]
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serves the card and answers what it asks, for every station."""
-    await async_serve_card(hass)
+    """Serves the cards and answers what they ask, for every station and place."""
+    await async_serve_cards(hass)
     websocket.async_register(hass)
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SykeConfigEntry) -> bool:
+    if is_snow_load(entry):
+        await async_setup_place(hass, entry)
+        await hass.config_entries.async_forward_entry_setups(entry, PLACE_PLATFORMS)
+        await _async_add_cards(hass)
+        return True
+
     coordinator = SykeCoordinator(hass, entry)
     await coordinator.async_config_entry_first_refresh()
     try:
@@ -55,11 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: SykeConfigEntry) -> bool
             registry.async_remove(entity.entity_id)
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    # Once a start, not once a station, so a resource set in YAML is warned about once. Marked only once it is done,
-    # so a station set up after a failure tries again.
-    if not hass.data.setdefault(DOMAIN, {}).get("card_resource"):
-        await async_add_card_resource(hass)
-        hass.data[DOMAIN]["card_resource"] = True
+    await _async_add_cards(hass)
 
     again: CALLBACK_TYPE | None = None
 
@@ -102,14 +107,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: SykeConfigEntry) -> bool
     return True
 
 
+async def _async_add_cards(hass: HomeAssistant) -> None:
+    # Once a start, not once a station, so a resource set in YAML is warned about once. Marked only once it is done,
+    # so a station set up after a failure tries again.
+    if not hass.data.setdefault(DOMAIN, {}).get("card_resources"):
+        await async_add_card_resources(hass)
+        hass.data[DOMAIN]["card_resources"] = True
+
+
 async def async_remove_entry(hass: HomeAssistant, entry: SykeConfigEntry) -> None:
-    await long_term.async_remove(hass, entry)
-    # The card goes with the last station.
+    await (async_remove_place if is_snow_load(entry) else long_term.async_remove)(hass, entry)
+    # The cards go with the last station or place.
     if not [other for other in hass.config_entries.async_entries(DOMAIN) if other.entry_id != entry.entry_id]:
-        await async_remove_card_resource(hass)
+        await async_remove_card_resources(hass)
         # A station added again before a restart adds it back.
-        hass.data.get(DOMAIN, {}).pop("card_resource", None)
+        hass.data.get(DOMAIN, {}).pop("card_resources", None)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: SykeConfigEntry) -> bool:
-    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    return await hass.config_entries.async_unload_platforms(entry, PLACE_PLATFORMS if is_snow_load(entry) else PLATFORMS)

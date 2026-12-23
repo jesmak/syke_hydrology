@@ -1,8 +1,8 @@
 """Writes docs/screenshots.json, the plan for the README's screenshots (see hass-screenshots).
 
-A made-up lake in late March, with made-up data shaped like Syke's: daily water level and surface temperature, an
-ice measurement every ten days or so, and the long-term averages of each. Run it after changing the data, then
-shoot the images: python3 docs/screenshots.py && npm run shoot -- <this repo> in hass-screenshots.
+A made-up lake and cabin in late March, with made-up data shaped like Syke's: daily water level and surface temperature,
+an ice measurement every ten days or so, the long-term averages of each, and the cabin's snow load. Run it after changing
+the data, then shoot the images: python3 docs/screenshots.py && npm run shoot -- <this repo> in hass-screenshots.
 """
 
 import json
@@ -17,6 +17,7 @@ TODAY = date(2027, 3, 20)
 CLOCK = datetime(2027, 3, 20, 12, 0, tzinfo=LOCAL)
 STATION = "sensor.koivujarvi"
 SNOW_COURSE = "sensor.honkavaara"
+CABIN = "sensor.cabin"
 ATTRIBUTION = "Hydrologiarajapinta / Source: Finnish Environment Institute (Syke), CC BY 4.0"
 YEARS = "1997–2026"
 
@@ -73,6 +74,35 @@ SNOW_AVERAGE = [
     (date(2027, 5, 5), 8.0),
 ]
 
+# The snow load the model gives the cabin: how much there is on the days its course turns, in kg/m², the forecast last.
+SNOW_LOAD = [
+    (date(2026, 11, 1), 0.0),
+    (date(2026, 11, 17), 0.0),
+    (date(2026, 11, 22), 15.0),
+    (date(2026, 11, 29), 0.0),
+    (date(2026, 12, 6), 0.0),
+    (date(2026, 12, 16), 27.0),
+    (date(2027, 1, 2), 46.0),
+    (date(2027, 1, 16), 66.0),
+    (date(2027, 1, 24), 61.0),
+    (date(2027, 2, 16), 104.0),
+    (date(2027, 3, 1), 121.0),
+    (date(2027, 3, 9), 117.0),
+    (date(2027, 3, 21), 134.0),
+    (date(2027, 3, 24), 148.0),
+    (date(2027, 3, 26), 145.0),
+]
+
+# The snow course in the winters before, by the year each began: the day and the water equivalent, in mm.
+SNOW_BEFORE = {
+    2021: "12-16 31, 01-02 52, 01-16 77, 02-01 108, 02-16 139, 03-01 166, 03-16 178, 04-01 171, 04-16 96",
+    2022: "12-16 18, 01-02 29, 01-16 33, 02-01 54, 02-16 71, 03-01 82, 03-16 91, 04-01 63",
+    2023: "12-16 42, 01-02 68, 01-16 81, 02-01 102, 02-16 118, 03-01 131, 03-16 127, 04-01 88, 04-16 21",
+    2024: "01-02 8, 01-16 21, 02-01 34, 02-16 38, 03-01 27, 03-16 6",
+    2025: "12-16 12, 01-02 27, 01-16 49, 02-01 66, 02-16 88, 03-01 97, 03-16 104, 04-01 52",
+}
+SNOW_HIGHEST = ["2011-03-16", 203.0]
+
 
 def days(first: date, last: date) -> list[date]:
     return [first + timedelta(days=n) for n in range((last - first).days + 1)]
@@ -115,6 +145,20 @@ def bearing_average(day: date) -> float:
 
 def snow_average(day: date) -> float | None:
     return between(SNOW_AVERAGE, day)
+
+
+def snow_loads(seed: int) -> list[list]:
+    """Each day's load, up a snowfall at a time, now and then, and settling a little in between."""
+    dice = random.Random(seed)
+    load, next_fall, out = 0.0, SNOW_LOAD[0][0], []
+    for day in days(SNOW_LOAD[0][0], SNOW_LOAD[-1][0]):
+        if day == next_fall:
+            load = between(SNOW_LOAD, day) or 0.0
+            next_fall += timedelta(days=dice.choice([1, 1, 2, 3, 5, 8]))
+        else:
+            load = max(0.0, load - 0.3)
+        out.append([iso(day), round(load, 1)])
+    return out
 
 
 def drift(count: int, step: float) -> list[float]:
@@ -184,6 +228,7 @@ BEARS = f"{STATION}_ice_bears"
 FREEZE = f"{STATION}_freeze_up"
 BREAK = f"{STATION}_break_up"
 SNOW_WATER = f"{SNOW_COURSE}_snow_water_equivalent"
+LOAD = f"{CABIN}_snow_load"
 
 ice = {
     "kind": "ice",
@@ -211,6 +256,19 @@ answers = {
     BEARS: ice,
 }
 
+loads = snow_loads(6)
+load_today = next(load for day, load in loads if day == iso(TODAY))
+snow_before = [
+    [f"{winter + (row[:2] < '07')}-{row[:5]}", float(row[6:])] for winter, rows in SNOW_BEFORE.items() for row in rows.split(", ")
+]
+snow_load_answers = [
+    {
+        "with": {"entity_id": LOAD, "snow_course_entity": SNOW_WATER},
+        "result": {"days": loads, "readings": [*snow_before, *([iso(day), value] for day, value in SNOW)], "highest": SNOW_HIGHEST},
+    },
+    {"with": {"entity_id": LOAD}, "result": {"days": loads, "readings": None, "highest": None}},
+]
+
 states = {
     LEVEL: sensor(levels[-1][1], "Koivujärvi Water level", unit_of_measurement="m", measured=yesterday, height_system="N2000"),
     TEMPERATURE: sensor(temperatures[-1][1], "Koivujärvi Surface water temperature", unit_of_measurement="°C", measured=yesterday),
@@ -218,6 +276,13 @@ states = {
     FREEZE: sensor(iso(FREEZE_UP), "Koivujärvi Freeze-up", device_class="date"),
     BREAK: sensor(iso(BREAK_UP), "Koivujärvi Break-up", device_class="date"),
     SNOW_WATER: sensor(SNOW[-1][1], "Honkavaara Snow water equivalent", unit_of_measurement="mm", measured=iso(SNOW[-1][0])),
+    LOAD: sensor(
+        load_today,
+        "Cabin Snow load",
+        unit_of_measurement="kg/m²",
+        forecast=[{"date": day, "load": load} for day, load in loads if day > iso(TODAY)],
+        attribution="Snow load map / Source: Finnish Environment Institute (Syke), CC BY 4.0",
+    ),
 }
 
 
@@ -245,12 +310,17 @@ entities = {
     FREEZE: entry("freeze_up", "koivujarvi", "mdi:snowflake"),
     BREAK: entry("break_up", "koivujarvi", "mdi:waves"),
     SNOW_WATER: entry("snow_water_equivalent", "honkavaara", "mdi:snowflake-melt", 0),
+    LOAD: entry("snow_load", "cabin", "mdi:snowflake-alert", 0),
 }
-devices = {"koivujarvi": {"name": "Koivujärvi"}, "honkavaara": {"name": "Honkavaara"}}
+devices = {"koivujarvi": {"name": "Koivujärvi"}, "honkavaara": {"name": "Honkavaara"}, "cabin": {"name": "Cabin"}}
 
 
 def card(entity: str, **options) -> dict:
     return {"type": "custom:syke-hydrology-card", "entity": entity, **options}
+
+
+def snow_load_card(**options) -> dict:
+    return {"type": "custom:syke-snow-load-card", "entity": LOAD, **options}
 
 
 dashboard = {
@@ -269,19 +339,28 @@ lines = {
 }
 
 plan = {
-    "resources": ["custom_components/syke_hydrology/www/syke-hydrology-card.js"],
+    "resources": [
+        "custom_components/syke_hydrology/www/syke-hydrology-card.js",
+        "custom_components/syke_hydrology/www/syke-snow-load-card.js",
+    ],
     "clock": CLOCK.isoformat(),
     "translations": {"syke_hydrology": "custom_components/syke_hydrology/translations"},
     "entities": entities,
     "devices": devices,
     "states": states,
-    "commands": {"syke_hydrology/card": [{"with": {"entity_id": entity}, "result": result} for entity, result in answers.items()]},
+    "commands": {
+        "syke_hydrology/card": [{"with": {"entity_id": entity}, "result": result} for entity, result in answers.items()],
+        "syke_hydrology/snow_load": snow_load_answers,
+    },
     "shots": [
         {"name": "dashboard", "width": 1000, "view": dashboard},
         {"name": "hydrology-measurement", "width": 420, "card": card(LEVEL)},
         {"name": "hydrology-ice", "width": 420, "card": card(BEARS)},
         {"name": "hydrology-difference", "width": 420, "card": card(LEVEL, chart="difference")},
         {"name": "hydrology-lines", "width": 500, "view": lines},
+        {"name": "snow-load-winters", "width": 420, "card": snow_load_card(snow_course_entity=SNOW_WATER)},
+        {"name": "snow-load-this-winter", "width": 420, "card": snow_load_card(show_earlier_winters=False)},
+        {"name": "snow-load-line", "width": 420, "card": snow_load_card(layout="line", snow_course_entity=SNOW_WATER)},
     ],
 }
 

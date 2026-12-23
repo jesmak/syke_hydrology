@@ -1,4 +1,4 @@
-/*! syke-hydrology-card 2.0.0 | MIT License */
+/*! syke-hydrology-card 2.1.0 | MIT License */
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __decorateClass = (decorators, target, key, kind) => {
@@ -961,7 +961,7 @@ function axis(frame, today2, texts) {
 }
 
 // src/const.ts
-var CARD_VERSION = "2.0.0";
+var CARD_VERSION = "2.1.0";
 
 // src/editor-parts.ts
 function helperOf(text, name, title = "") {
@@ -1076,6 +1076,51 @@ var en_default = {
     early_one: "{days} day early",
     last_time: "last {day}",
     freezes_short: "freezes avg. {day}"
+  },
+  snow_load: {
+    name: "SYKE snow load",
+    description: "The weight of the snow on the ground at a place, this winter and the earlier ones, with its forecast",
+    invalid_configuration: "Invalid configuration. Choose a snow load sensor of SYKE hydrology.",
+    invalid_show_earlier_winters: "Invalid show_earlier_winters. It must be true or false.",
+    title: "Snow load",
+    no_entity: "Select a snow load sensor in the card's settings",
+    not_found: "Snow load sensor not found",
+    wrong_entity: "The selected sensor is not a snow load sensor",
+    unavailable: "The snow load is not available right now",
+    unavailable_now: "the snow load is not available right now",
+    forecast_most: "forecast at most {load} kg/m\xB2 {date}",
+    forecast_end: "forecast {load} kg/m\xB2 {date}",
+    forecast_none: "no snow in sight until {date}",
+    line_most: "At most {load} kg/m\xB2 {date}",
+    line_end: "{load} kg/m\xB2 {date}",
+    line_none: "No snow in sight until {date}",
+    winters: "The snow load by winter",
+    winter: "Winter {winter}",
+    last_winter: "Last winter",
+    chart_empty: "The winter is drawn here from November",
+    forecast: "Forecast",
+    highest_year: "Highest {year}",
+    highest: "{course} at its highest {load} kg/m\xB2 {date}",
+    tip_load: "Snow {load} kg/m\xB2",
+    tip_forecast: "Forecast {load} kg/m\xB2",
+    tip_course: "{course} {load} kg/m\xB2",
+    course_measured: "{course} {load} kg/m\xB2 {date}",
+    course_none: "{course}, no measurements yet",
+    course_unknown: "{course}, no information",
+    course_not_found: "Snow course's sensor not found",
+    snow_map: "Syke's snow map",
+    editor: {
+      title_helper: "Left empty, the title shown is {title}. If a space is set as its content, the title is hidden.",
+      icon: "Icon",
+      entity: "Snow load sensor",
+      entity_helper: "A place's snow load is added with Add entry on the integration's page",
+      name: "Place's name",
+      name_helper: "Left empty, the name of the sensor's device is shown",
+      snow_course_entity: "Snow course's sensor",
+      snow_course_entity_helper: "The snow water equivalent of a snow course nearby, whose measurements are shown beside the snow load. Left empty, no measurements are shown.",
+      show_earlier_winters: "Show earlier winters",
+      show_earlier_winters_helper: "The five winters before this one, and the last winter's line until this one has snow"
+    }
   },
   error: {
     invalid_configuration: "Invalid configuration",
@@ -1196,6 +1241,51 @@ var fi_default = {
     early_one: "{days} vrk etuajassa",
     last_time: "viimeksi {day}",
     freezes_short: "j\xE4\xE4tyy ka. {day}"
+  },
+  snow_load: {
+    name: "SYKE-lumikuorma",
+    description: "Maassa olevan lumen paino valitussa paikassa t\xE4n\xE4 talvena ja aiempina, sek\xE4 sen ennuste",
+    invalid_configuration: "Virheellinen konfiguraatio. Valitse SYKE-hydrologian lumikuorman anturi.",
+    invalid_show_earlier_winters: "Virheellinen show_earlier_winters. Sen on oltava true tai false.",
+    title: "Lumikuorma",
+    no_entity: "Valitse lumikuorman anturi kortin asetuksista",
+    not_found: "Lumikuorman anturia ei l\xF6ydy",
+    wrong_entity: "Valittu anturi ei ole lumikuorman anturi",
+    unavailable: "Lumikuormaa ei saada juuri nyt",
+    unavailable_now: "lumikuormaa ei saada juuri nyt",
+    forecast_most: "ennuste enint\xE4\xE4n {load} kg/m\xB2 {date}",
+    forecast_end: "ennuste {load} kg/m\xB2 {date}",
+    forecast_none: "ei lunta tiedossa {date} asti",
+    line_most: "Enint\xE4\xE4n {load} kg/m\xB2 {date}",
+    line_end: "{load} kg/m\xB2 {date}",
+    line_none: "Ei lunta tiedossa {date} asti",
+    winters: "Lumikuorma talvittain",
+    winter: "Talvi {winter}",
+    last_winter: "Viime talvi",
+    chart_empty: "Talvi piirtyy t\xE4h\xE4n marraskuusta alkaen",
+    forecast: "Ennuste",
+    highest_year: "Huippu {year}",
+    highest: "{course} enimmill\xE4\xE4n {load} kg/m\xB2 {date}",
+    tip_load: "Lunta {load} kg/m\xB2",
+    tip_forecast: "Ennuste {load} kg/m\xB2",
+    tip_course: "{course} {load} kg/m\xB2",
+    course_measured: "{course} {load} kg/m\xB2 {date}",
+    course_none: "{course}, ei viel\xE4 mittauksia",
+    course_unknown: "{course}, ei tietoa",
+    course_not_found: "Lumilinjan anturia ei l\xF6ydy",
+    snow_map: "Syken lumikartta",
+    editor: {
+      title_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 otsikkona n\xE4ytet\xE4\xE4n {title}. Jos sis\xE4ll\xF6ksi asetetaan v\xE4lily\xF6nti, otsikko piilotetaan.",
+      icon: "Kuvake",
+      entity: "Lumikuorman anturi",
+      entity_helper: "Paikan lumikuorma lis\xE4t\xE4\xE4n integraation sivulta kohdasta Lis\xE4\xE4 merkint\xE4",
+      name: "Paikan nimi",
+      name_helper: "Tyhj\xE4ksi j\xE4tettyn\xE4 n\xE4ytet\xE4\xE4n anturin laitteen nimi",
+      snow_course_entity: "Lumilinjan anturi",
+      snow_course_entity_helper: "L\xE4hell\xE4 olevan lumilinjan lumen vesiarvo, jonka mittaukset n\xE4ytet\xE4\xE4n lumikuorman rinnalla. Tyhj\xE4ksi j\xE4tettyn\xE4 mittauksia ei n\xE4ytet\xE4.",
+      show_earlier_winters: "N\xE4yt\xE4 aiemmat talvet",
+      show_earlier_winters_helper: "Viisi edellist\xE4 talvea sek\xE4 viime talven viiva, kunnes t\xE4n\xE4 talvena on lunta"
+    }
   },
   error: {
     invalid_configuration: "Virheellinen konfiguraatio",
@@ -1358,7 +1448,7 @@ function cardEntities(hass) {
     const index = FIRST.indexOf(key ?? "");
     return index === -1 ? FIRST.length : index;
   };
-  return ours.filter((entry) => !entry?.translation_key?.endsWith("_average")).sort((a3, b3) => rank(a3?.translation_key) - rank(b3?.translation_key)).map((entry) => entry?.entity_id ?? "");
+  return ours.filter((entry) => !entry?.translation_key?.endsWith("_average") && entry?.translation_key !== "snow_load").sort((a3, b3) => rank(a3?.translation_key) - rank(b3?.translation_key)).map((entry) => entry?.entity_id ?? "");
 }
 function measurementOf(hass, entity) {
   return hass?.entities?.[entity ?? ""]?.translation_key?.replace(/_average$/, "");

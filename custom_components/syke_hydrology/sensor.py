@@ -51,6 +51,7 @@ from .measurements import (
     shown_days,
     water_level,
 )
+from .snow_load import SnowLoadSensor, is_snow_load
 
 # How many days a measurement is shown for. The daily quantities are a day or two behind, the areal ones come every
 # five days or twice a month, the ice is measured about every ten days and the snow courses twice a month in their
@@ -298,6 +299,9 @@ def entity_keys(quantities: set[Quantity]) -> set[str]:
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: SykeConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback) -> None:
+    if is_snow_load(entry):
+        async_add_entities([SnowLoadSensor(entry.runtime_data)])
+        return
     coordinator = entry.runtime_data
     quantities = coordinator.quantities
     entities: list[SensorEntity] = [MeasurementSensor(coordinator, d) for d in MEASUREMENTS if d.quantity in quantities]

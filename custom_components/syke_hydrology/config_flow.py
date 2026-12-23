@@ -1,4 +1,5 @@
 """Config flow: what to follow, then the station measuring it, nearest first. Each measurement is added on its own.
+The snow load has no stations, so it asks for a place on the map.
 
 The options of a station are the measurements kept at it and, where it measures ice, the ice bearing limits.
 """
@@ -10,15 +11,18 @@ from typing import Any
 
 import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlowWithReload
+from homeassistant.const import CONF_LATITUDE, CONF_LOCATION, CONF_LONGITUDE, CONF_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
+    LocationSelector,
     NumberSelector,
     NumberSelectorConfig,
     NumberSelectorMode,
     SelectSelector,
     SelectSelectorConfig,
     SelectSelectorMode,
+    TextSelector,
 )
 from homeassistant.util.location import distance
 
@@ -38,6 +42,8 @@ from .const import (
     DEFAULT_WALKING,
     DOMAIN,
 )
+from .snow_load import SNOW_LOAD, is_snow_load
+from .snow_model import REACH_KM, SnowModelClient
 
 
 def distance_km(hass: HomeAssistant, place: Place) -> float | None:
@@ -64,12 +70,8 @@ class SykeHydrologyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._quantity: Quantity | None = None
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        try:
-            self._places = await SykeClient(async_get_clientsession(self.hass)).async_places()
-        except SykeError:
-            return self.async_abort(reason="cannot_connect")
         # A menu, as its choices can have a description each, which the options of a list can't.
-        return self.async_show_menu(step_id="user", menu_options=[quantity.name.lower() for quantity in Quantity])
+        return self.async_show_menu(step_id="user", menu_options=[*(quantity.name.lower() for quantity in Quantity), SNOW_LOAD])
 
     async def async_step_place(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         places = [place for place in self._places if place.quantity == self._quantity]
@@ -98,11 +100,41 @@ class SykeHydrologyConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
+    async def async_step_snow_load(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A place of the user's own. Kept as the nearest point where the model has a value, which the sea hasn't."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            chosen = user_input[CONF_LOCATION]
+            client = SnowModelClient(async_get_clientsession(self.hass))
+            try:
+                point = await client.async_nearest(chosen[CONF_LATITUDE], chosen[CONF_LONGITUDE])
+            except SykeError:
+                errors["base"] = "cannot_connect"
+            else:
+                if point is None:
+                    errors[CONF_LOCATION] = "no_snow_model"
+                else:
+                    latitude, longitude = point
+                    await self.async_set_unique_id(f"{SNOW_LOAD}_{latitude}_{longitude}")
+                    self._abort_if_unique_id_configured(error="place_configured")
+                    return self.async_create_entry(title=user_input[CONF_NAME], data={CONF_LATITUDE: latitude, CONF_LONGITUDE: longitude})
+        home = {CONF_LATITUDE: self.hass.config.latitude, CONF_LONGITUDE: self.hass.config.longitude}
+        schema = vol.Schema({vol.Required(CONF_NAME): TextSelector(), vol.Required(CONF_LOCATION, default=home): LocationSelector()})
+        return self.async_show_form(
+            step_id=SNOW_LOAD,
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+            description_placeholders={"reach": str(REACH_KM)},
+        )
+
+    def _stations(self) -> list[ConfigEntry]:
+        return [entry for entry in self._async_current_entries() if not is_snow_load(entry)]
+
     async def _async_add(self, place: Place) -> ConfigFlowResult:
         """Adds the place to its station's entry, or makes the entry when the station isn't followed yet."""
         added = {"id": place.id, "quantity": int(place.quantity), "name": place.name, "municipality": place.municipality}
         station: ConfigEntry | None = None
-        for entry in self._async_current_entries():
+        for entry in self._stations():
             places = entry.data[CONF_PLACES]
             if any(other["id"] == place.id for other in places):
                 return self.async_abort(reason="already_configured")
@@ -119,7 +151,7 @@ class SykeHydrologyConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         twin = any(
             (entry.data[CONF_PLACES][0]["name"], entry.data[CONF_PLACES][0]["municipality"]) == (place.name, place.municipality)
-            for entry in self._async_current_entries()
+            for entry in self._stations()
         )
         return self.async_create_entry(title=f"{place.name} ({place.id})" if twin else place.name, data={CONF_PLACES: [added]})
 
@@ -127,6 +159,11 @@ class SykeHydrologyConfigFlow(ConfigFlow, domain=DOMAIN):
     def _quantity_step(quantity: Quantity) -> Any:
         async def step(self: SykeHydrologyConfigFlow, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
             self._quantity = quantity
+            # Read here and not before the menu, as a snow load comes from another service and needs no stations.
+            try:
+                self._places = await SykeClient(async_get_clientsession(self.hass)).async_places()
+            except SykeError:
+                return self.async_abort(reason="cannot_connect")
             return await self.async_step_place()
 
         return step
@@ -134,6 +171,8 @@ class SykeHydrologyConfigFlow(ConfigFlow, domain=DOMAIN):
     @classmethod
     @callback
     def async_supports_options_flow(cls, config_entry: ConfigEntry) -> bool:
+        if is_snow_load(config_entry):
+            return False
         places = config_entry.data[CONF_PLACES]
         return len(places) > 1 or places[0]["quantity"] == Quantity.ICE
 

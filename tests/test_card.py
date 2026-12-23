@@ -1,4 +1,4 @@
-"""The hydrology card that comes with the integration: served, and kept in the dashboards' resources."""
+"""The cards that come with the integration: served, and kept in the dashboards' resources."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from custom_components.syke_hydrology.const import DOMAIN
 from .conftest import station_entry
 
 CARD = "/syke_hydrology/syke-hydrology-card.js"
+SECOND = "/syke_hydrology/syke-snow-load-card.js"
 OLD = f"{CARD}?v=1.0.0"
 OLDER = f"{CARD}?v=0.9.0"
 OTHER = "/hacsfiles/some-card/some-card.js"
@@ -26,13 +27,13 @@ CURRENT = "current"
 OTHER_STATION = [Place(9201, Quantity.WATER_LEVEL, "Toinenjärvi, Satama", "Kuopio")]
 
 
-async def _url(hass: HomeAssistant, url: str) -> str:
-    return f"{CARD}?v={(await async_get_integration(hass, DOMAIN)).version}" if url == CURRENT else url
+async def _url(hass: HomeAssistant, url: str, card: str = CARD) -> str:
+    return f"{card}?v={(await async_get_integration(hass, DOMAIN)).version}" if url == CURRENT else url
 
 
 async def _setup(hass: HomeAssistant, hass_storage, resources: list[str], yaml: bool = False) -> MockConfigEntry:
-    """A station set up with the given resources, which are not yet loaded when the integration starts."""
-    urls = [await _url(hass, url) for url in resources]
+    """A station set up with the given resources, not yet loaded when the integration starts, and the second card's current one."""
+    urls = [*[await _url(hass, url) for url in resources], await _url(hass, CURRENT, SECOND)]
     if yaml:
         config = {"resource_mode": "yaml", "resources": [{"url": url, "type": "module"} for url in urls]}
         assert await async_setup_component(hass, "lovelace", {"lovelace": config})
@@ -46,10 +47,18 @@ async def _setup(hass: HomeAssistant, hass_storage, resources: list[str], yaml: 
     return entry
 
 
-async def _urls(hass: HomeAssistant) -> list[str]:
+async def _all_urls(hass: HomeAssistant) -> list[str]:
     resources = hass.data[LOVELACE_DATA].resources
     await resources.async_get_info()
     return [item["url"] for item in resources.async_items()]
+
+
+async def _urls(hass: HomeAssistant) -> list[str]:
+    """The resources but the second card's, which nothing done to the first may touch."""
+    urls = await _all_urls(hass)
+    second = await _url(hass, CURRENT, SECOND)
+    assert urls.count(second) == 1
+    return [url for url in urls if url != second]
 
 
 def _warnings(caplog) -> list[str]:
@@ -113,7 +122,7 @@ async def test_the_card_goes_with_the_last_station(hass: HomeAssistant, hass_sto
 
     await hass.config_entries.async_remove(second.entry_id)
     await hass.async_block_till_done()
-    assert await _urls(hass) == [OTHER]
+    assert await _all_urls(hass) == [OTHER]
 
 
 async def test_yaml_mode_warns_once_however_many_stations(hass: HomeAssistant, hass_storage, syke, caplog):
@@ -128,7 +137,7 @@ async def test_a_station_added_again_after_the_last_was_removed_brings_the_card_
     first = await _setup(hass, hass_storage, [OTHER])
     await hass.config_entries.async_remove(first.entry_id)
     await hass.async_block_till_done()
-    assert await _urls(hass) == [OTHER]
+    assert await _all_urls(hass) == [OTHER]
 
     again = station_entry(hass, places=OTHER_STATION)
     assert await hass.config_entries.async_setup(again.entry_id)
@@ -144,12 +153,24 @@ async def test_removing_the_last_station_in_yaml_mode_asks_to_remove_the_line(ha
     current = await _url(hass, CURRENT)
     assert await _urls(hass) == [OTHER, current]
     assert _warnings(caplog) == [
-        f"Dashboard resources are set in YAML, so the hydrology card can't remove itself. Remove {current} from them"
+        f"Dashboard resources are set in YAML, so the hydrology card can't remove itself. Remove {current} from them",
+        f"Dashboard resources are set in YAML, so the snow load card can't remove itself. "
+        f"Remove {await _url(hass, CURRENT, SECOND)} from them",
     ]
 
 
-async def test_the_card_is_served(hass: HomeAssistant, hass_storage, syke, hass_client):
+async def test_every_card_gets_a_resource(hass: HomeAssistant, hass_storage, syke):
+    hass_storage["lovelace_resources"] = {"version": 1, "minor_version": 1, "key": "lovelace_resources", "data": {"items": []}}
+    assert await async_setup_component(hass, "lovelace", {})
+    entry = station_entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert await _all_urls(hass) == [await _url(hass, CURRENT, card) for card in (CARD, SECOND)]
+
+
+@pytest.mark.parametrize("card", [CARD, SECOND])
+async def test_the_cards_are_served(hass: HomeAssistant, hass_storage, syke, hass_client, card):
     await _setup(hass, hass_storage, [])
-    response = await (await hass_client()).get(await _url(hass, CURRENT))
+    response = await (await hass_client()).get(await _url(hass, CURRENT, card))
     assert response.status == 200
-    assert "syke-hydrology-card" in await response.text()
+    assert card.removeprefix("/syke_hydrology/").removesuffix(".js") in await response.text()

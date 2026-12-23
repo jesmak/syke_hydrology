@@ -1,6 +1,6 @@
 {
     "name": "syke-hydrology-card",
-    "description": "The dashboard card that comes with the SYKE hydrology integration, for a station's measurement against its normal year, or its ice",
+    "description": "The dashboard cards that come with the SYKE hydrology integration, for a station's measurement against its normal year, or its ice, and for the snow load at a place",
     "keywords": [
         "home-assistant",
         "homeassistant",
@@ -9,6 +9,7 @@
         "custom-cards",
         "hydrology",
         "ice",
+        "snow",
         "syke"
     ],
     "type": "module",

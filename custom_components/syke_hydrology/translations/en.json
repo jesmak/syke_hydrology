@@ -12,7 +12,8 @@
           "snow_course": "Snow course",
           "ice": "Ice thickness",
           "ice_events": "Freeze-up and break-up",
-          "surface_temperature": "Surface water temperature"
+          "surface_temperature": "Surface water temperature",
+          "snow_load": "Snow load"
         },
         "menu_option_descriptions": {
           "water_level": "How high the water of a lake or a river is, usually in metres above sea level in the N2000 height system.",
@@ -22,7 +23,19 @@
           "snow_course": "How much water there is in the snow, measured on the ground along a fixed course, in millimetres of water (mm).",
           "ice": "How thick the ice is where it is drilled, in centimetres (cm), and how much it bears.",
           "ice_events": "The dates the water froze over and the ice went.",
-          "surface_temperature": "How warm the water is near the surface, in degrees Celsius (°C)."
+          "surface_temperature": "How warm the water is near the surface, in degrees Celsius (°C).",
+          "snow_load": "How much the snow on the ground weighs at a place of your own choosing, in kilograms per square metre (kg/m²). It is worked out by Syke's snow model, and comes with a forecast of about a week."
+        }
+      },
+      "snow_load": {
+        "title": "Pick a place",
+        "description": "Syke's snow model works out the snow load in squares of one square kilometre. The sea and small islands have no value of their own, so the nearest one is used for them, at most {reach} kilometres away.",
+        "data": {
+          "name": "Name",
+          "location": "Location"
+        },
+        "data_description": {
+          "name": "The device's name, such as Cabin."
         }
       },
       "place": {
@@ -36,15 +49,18 @@
       }
     },
     "error": {
-      "unknown_station": "Pick a station from the list."
+      "unknown_station": "Pick a station from the list.",
+      "no_snow_model": "The snow model has no value within {reach} kilometres of this place.",
+      "cannot_connect": "Syke's service could not be reached. Try again in a while."
     },
     "abort": {
       "already_configured": "This station has already been added.",
+      "place_configured": "The snow load of this place has already been added.",
       "cannot_connect": "Syke's service could not be reached. Try again in a while.",
       "measurement_added": "The measurement was added to {station}."
     },
     "create_entry": {
-      "default": "The hydrology card's resource has now been added. Refresh your browser to make the card usable and visible in the card picker."
+      "default": "The resources of the hydrology card and the snow load card have now been added. Refresh your browser to make the cards usable and visible in the card picker."
     }
   },
   "selector": {
@@ -159,6 +175,14 @@
         "state_attributes": {
           "measured": {
             "name": "Measured"
+          }
+        }
+      },
+      "snow_load": {
+        "name": "Snow load",
+        "state_attributes": {
+          "forecast": {
+            "name": "Forecast"
           }
         }
       },

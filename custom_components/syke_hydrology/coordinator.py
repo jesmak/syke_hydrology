@@ -46,10 +46,22 @@ class SykeCoordinator(DataUpdateCoordinator[StationData]):
         self.averages = Averages()
         # Set when the rows changed, so the statistics are filled in again.
         self.changed = False
+        # A snow course's readings of every year, once the snow load card has asked for them.
+        self.earlier_snow: list[Row] | None = None
 
     @property
     def quantities(self) -> set[Quantity]:
         return {place.quantity for place in self.places}
+
+    async def async_snow_course(self) -> list[Row]:
+        """Every reading there is of the station's snow course, oldest first. Raises SykeError."""
+        course = next(place for place in self.places if place.quantity is Quantity.SNOW_COURSE)
+        latest = self.data.rows[Quantity.SNOW_COURSE]
+        since = dt_util.now().date() - HISTORY
+        if self.earlier_snow is None:
+            # Those older than what each refresh keeps don't change, so they are read once.
+            self.earlier_snow = await self.client.async_rows(course, date(1900, 1, 1))
+        return [row for row in self.earlier_snow if row.day < since] + [row for row in latest if row.day >= since]
 
     async def _async_update_data(self) -> StationData:
         today = dt_util.now().date()

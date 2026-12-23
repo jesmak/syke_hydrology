@@ -2,7 +2,7 @@
 
 Home Assistant integration for the lake and river measurements of the Finnish Environment Institute (Syke). It
 follows water level, discharge, water temperature, ice, snow and precipitation, each with its long-term average, and
-comes with a dashboard card that draws them.
+the snow load at any place. It comes with dashboard cards that draw them.
 
 [![GitHub Release][releases-shield]][releases] [![GitHub Release Date][release-date-shield]][releases] [![Downloads][downloads-shield]][releases] [![Marketplace][marketplace-shield]][marketplace] [![License][license-shield]](LICENSE)
 
@@ -33,6 +33,10 @@ The [hydrology card](#hydrology-card) that comes with the integration draws one 
 For a station's ice it tells what the ice bears and how old the measurement is, and draws the winter against the
 average one.
 
+The integration also follows the **snow load** at any place in Finland, the weight of the snow on the ground as Syke's
+snow model works it out, with a forecast of about a week. The [snow load card](#snow-load-card) draws the winter with the
+earlier ones under it.
+
 ## Installation
 
 ### With the Marketplace
@@ -41,7 +45,7 @@ average one.
 2. Open it and choose Install
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a measurement and a station
-5. Refresh your browser to make the hydrology card usable and visible in the card picker
+5. Refresh your browser to make the hydrology card and the snow load card usable and visible in the card picker
 
 ### Manual
 
@@ -50,7 +54,7 @@ average one.
    folder
 3. Restart Home Assistant
 4. Add the integration in Settings › Devices & services, and choose a measurement and a station
-5. Refresh your browser to make the hydrology card usable and visible in the card picker
+5. Refresh your browser to make the hydrology card and the snow load card usable and visible in the card picker
 
 ## Settings
 
@@ -82,6 +86,19 @@ The measurements to choose from:
 
 Ice thickness and the freeze-up and break-up dates are often measured at different stations, so they are added
 separately and may end up as two devices on the same lake.
+
+### Snow load
+
+The snow load has no stations. Choose **Snow load** in the first step, and then give the place a name and set it on the
+map. Each place is a device of its own, and there can be as many as you like.
+
+| Name     | Type     | Description                               | Default                       |
+| -------- | -------- | ----------------------------------------- | ----------------------------- |
+| Name     | string   | The device's name, such as Cabin          | required                      |
+| Location | location | The place on the map, anywhere in Finland | Home Assistant's own location |
+
+Syke's snow model has a value for each square kilometre of land. The sea has none, nor do small islands, so for a place
+there the nearest value is used, at most three kilometres away. The place is kept as the point the value is from.
 
 ### Station settings
 
@@ -135,6 +152,18 @@ A water level is in centimetres above the station's own zero when Syke gives the
 
 An observer doesn't record every ice event at every station, so a date sensor a station never gets a date for stays
 unknown and can be disabled.
+
+### The snow load
+
+A place has one sensor, **Snow load** (`sensor.cabin_snow_load`), the weight of the snow on the ground in kilograms per
+square metre (kg/m²). That is the same number as the snow's water equivalent in millimetres. Its `forecast` attribute
+has the days ahead, each with its `date` and `load`.
+
+It is worked out by a model, not measured, and it tells of the snow on the ground. What is on a roof depends also on the
+wind, the roof's shape and warmth, and when it was last cleared.
+
+The model is read every three hours, or 15 minutes after a failed read. The sensor takes the new day's value at midnight
+from the forecast already read. When the model can't be read for a day, the sensor becomes unavailable.
 
 ### Ice bearing
 
@@ -294,6 +323,91 @@ The colours come from the theme. These can be changed with variables in a theme:
 | `--syke-old-color`                                                     | An old ice measurement                                |
 | `--syke-snow-color`, `--syke-snow-ice-color`, `--syke-clear-ice-color` | The layers of the ice                                 |
 
+## Snow load card
+
+<p>
+  <picture>
+    <source
+      media="(prefers-color-scheme: dark)"
+      srcset="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-winters-dark.png"
+    />
+    <img
+      src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-winters-light.png"
+      width="400"
+      alt="The snow load at a cabin in March, 131 kg/m² and at most 148 kg/m² in the forecast. The winter's days are a line that follows the dots measured on a snow course nearby, and under it the five earlier winters each have a lane of their own with the highest value on it"
+    />
+  </picture>
+  <picture>
+    <source
+      media="(prefers-color-scheme: dark)"
+      srcset="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-this-winter-dark.png"
+    />
+    <img
+      src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-this-winter-light.png"
+      width="400"
+      alt="The same card without the snow course and the earlier winters, a lower card with only this winter's chart"
+    />
+  </picture>
+</p>
+
+The integration's other dashboard card shows the snow load at one place. This winter's days are a line on a chart from
+November to the middle of May, with the forecast dashed after today, and the five winters before it are under it on the
+same time axis, each with the highest value on it. Pointing at a chart, or moving along it with the arrow keys, shows a
+day and its load. The forecast is also told under the title, by its highest day when the load is about to grow, otherwise
+by its last.
+
+Syke's model tells only about a week of past days, so the integration keeps the days it has read, for this winter and the
+five before it. The line therefore starts about a week before the place was added.
+
+Until a winter has snow, the last winter's line is dotted on the chart in its place, when the earlier winters are shown.
+When the model can't be read for a day, the card says so and draws the days it has.
+
+### A snow course beside it
+
+With `snow_course_entity`, the card also shows what has been measured on a snow course nearby, as dots on the same
+charts, and the newest measurement at the bottom of the card. It is the **Snow water equivalent** sensor of a snow course
+you have added to the integration. The course's earlier winters are there from the first day, so a lane has something to
+show even when the model's days from that winter haven't been kept. When the winter comes to the most ever measured on
+the course, a dashed line marks it.
+
+### Snow load card options
+
+The card has a visual editor with every option. Add **SYKE snow load** from the card picker and choose a place's snow
+load sensor.
+
+| Name                   | Type    | Description                                                                                    | Default                         |
+| ---------------------- | ------- | ---------------------------------------------------------------------------------------------- | ------------------------------- |
+| `type`                 | string  | `custom:syke-snow-load-card`                                                                   | required                        |
+| `layout`               | string  | `full` is the whole card. `line` is the load on one row, and a tap on it opens the whole card  | `full`                          |
+| `title`                | string  | The title, or a space for none                                                                 | Snow load                       |
+| `icon`                 | string  | The icon, or an empty one (`icon: ""`) for none                                                | `mdi:snowflake-alert`           |
+| `entity`               | string  | A place's snow load sensor                                                                     | required                        |
+| `name`                 | string  | The place's name under the title                                                               | The name of the sensor's device |
+| `snow_course_entity`   | string  | A snow course's sensor ([A snow course beside it](#a-snow-course-beside-it))                   |                                 |
+| `show_earlier_winters` | boolean | The five winters before this one, and the last winter's dotted line until this winter has snow | `true`                          |
+
+The card is a section wide at least, and a wider one has a longer chart. It is always 7 rows of a sections view tall, or 5
+without the earlier winters.
+
+With `layout: line` the card is one row, from 6 columns up. It has the load and its forecast, over a meter from 0 to 250
+kg/m². The meter is filled up to the load, with the change to come in another colour. With a snow course, a mark shows its
+newest measurement, for two months, and another the most ever measured on it. Pointing at the row with a mouse shows what
+each of them is. Where the forecast's text doesn't fit, it is shortened and then left out.
+
+<p>
+  <picture>
+    <source
+      media="(prefers-color-scheme: dark)"
+      srcset="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-line-dark.png"
+    />
+    <img
+      src="https://raw.githubusercontent.com/jesmak/syke_hydrology/main/docs/images/snow-load-line-light.png"
+      width="430"
+      alt="The snow load on one row, 131 kg/m² and at most 148 kg/m² in the forecast. Under them a meter filled about halfway, with the coming snow in another colour, a mark at the snow course's newest measurement and another at the most ever measured on it"
+    />
+  </picture>
+</p>
+
 ## Examples
 
 The dashboard in the picture is a sections view of two sections, with a card for each sensor:
@@ -344,6 +458,20 @@ layout: line
 entity: sensor.koivujarvi_ice_bears
 ```
 
+The snow load at a cabin with the measurements of a snow course nearby, and the same place on one row:
+
+```yaml
+type: custom:syke-snow-load-card
+entity: sensor.cabin_snow_load
+snow_course_entity: sensor.honkavaara_snow_water_equivalent
+```
+
+```yaml
+type: custom:syke-snow-load-card
+layout: line
+entity: sensor.cabin_snow_load
+```
+
 An automation that tells when the ice first bears a walker:
 
 ```yaml
@@ -380,6 +508,10 @@ The measurements come from Syke's open
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The source is the Finnish Environment Institute (Syke),
 and every sensor carries the attribution.
 
+The snow load comes from Syke's open map services, under the same licence. They are asked for the value of one point, so
+the place's coordinates are sent to Syke. Syke has a map of the snow load on
+[vesi.fi](https://www.vesi.fi/lumitilanne/).
+
 This is an unofficial integration. It isn't made, endorsed or supported by Syke, and is not affiliated with it. The
 icon is Syke's logo, which belongs to Syke and is used only to show where the data comes from.
 
@@ -388,8 +520,8 @@ icon is Syke's logo, which belongs to Syke and is used only to show where the da
 The texts are in English and Finnish. A translation into another language is welcome as a pull request. Copy
 `custom_components/syke_hydrology/translations/en.json` under the language's code and translate the values.
 
-The hydrology card's texts are in `frontend/src/localize/languages/`, in the same way. The card finds a new file by
-itself and uses it when Home Assistant is set to that language. A text left out falls back to English. A file may
+The cards' texts are in `frontend/src/localize/languages/`, in the same way. The cards find a new file by themselves and
+use it when Home Assistant is set to that language. A text left out falls back to English. A file may
 name a region, such as `pt-br.json`. It is used for `pt-BR`, falling back to a file for the language alone (`pt.json`),
 and then to English.
 
@@ -404,7 +536,7 @@ python3.14 -m venv .venv
 .venv/bin/ruff check .
 ```
 
-The hydrology card is in `frontend/` and requires Node 22.13 or newer:
+The cards are in `frontend/` and require Node 22.13 or newer:
 
 ```
 cd frontend
@@ -412,10 +544,10 @@ npm install
 npm run check
 ```
 
-`npm run check` typechecks, lints, checks formatting, runs the tests and builds
-`custom_components/syke_hydrology/www/syke-hydrology-card.js`, which is the file the integration serves and is committed
-to the repository. The card carries the integration's version from `manifest.json`. To have git refuse a commit whose
-built card doesn't match `frontend/`, run `git config core.hooksPath .githooks` once.
+`npm run check` typechecks, lints, checks formatting, runs the tests and builds `syke-hydrology-card.js` and
+`syke-snow-load-card.js` in `custom_components/syke_hydrology/www/`, which are the files the integration serves and are
+committed to the repository. The cards carry the integration's version from `manifest.json`. To have git refuse a commit
+whose built cards don't match `frontend/`, run `git config core.hooksPath .githooks` once.
 
 | Path                            | What it contains                                                     |
 | ------------------------------- | -------------------------------------------------------------------- |
@@ -428,12 +560,14 @@ built card doesn't match `frontend/`, run `git config core.hooksPath .githooks` 
 | `averages.py`                   | The long-term averages by calendar day, and the average dates        |
 | `long_term.py`                  | Reading thirty years for the averages and keeping them over restarts |
 | `history.py`                    | Writing the measurements into long-term statistics                   |
+| `snow_model.py`                 | Reading the snow load of a point from Syke's map service             |
+| `snow_load.py`                  | A place's snow load, the days kept of it, and its sensor             |
 | `entity.py`                     | The station's device                                                 |
 | `sensor.py`, `binary_sensor.py` | The sensors                                                          |
-| `card.py`                       | Serving the card and keeping its dashboard resource                  |
-| `websocket.py`                  | The command the card asks a sensor's measurements and averages with  |
+| `card.py`                       | Serving the cards and keeping their dashboard resources              |
+| `websocket.py`                  | The commands the cards ask their data with                           |
 | `translations/<language>.json`  | Home Assistant UI texts                                              |
-| `frontend/src/`                 | The card: its layouts, charts, data, editor and texts                |
+| `frontend/src/`                 | The cards: their layouts, charts, data, editors and texts            |
 
 The README's screenshots come from made-up data, written by `docs/screenshots.py` into `docs/screenshots.json`.
 

@@ -30,6 +30,9 @@
       "snow_water_equivalent": {
         "default": "mdi:snowflake-melt"
       },
+      "snow_load": {
+        "default": "mdi:snowflake-alert"
+      },
       "ice_thickness": {
         "default": "mdi:snowflake"
       },

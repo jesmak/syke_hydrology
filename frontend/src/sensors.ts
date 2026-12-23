@@ -33,10 +33,13 @@ export function cardEntities(hass: HomeAssistant): string[] {
         const index = FIRST.indexOf(key ?? "");
         return index === -1 ? FIRST.length : index;
     };
-    return ours
-        .filter((entry) => !entry?.translation_key?.endsWith("_average"))
-        .sort((a, b) => rank(a?.translation_key) - rank(b?.translation_key))
-        .map((entry) => entry?.entity_id ?? "");
+    return (
+        ours
+            // A snow load has a card of its own.
+            .filter((entry) => !entry?.translation_key?.endsWith("_average") && entry?.translation_key !== "snow_load")
+            .sort((a, b) => rank(a?.translation_key) - rank(b?.translation_key))
+            .map((entry) => entry?.entity_id ?? "")
+    );
 }
 
 /** What a sensor measures, such as `water_level`, for its long-term average too. */

@@ -12,7 +12,8 @@
           "snow_course": "Lumilinja",
           "ice": "Jään paksuus",
           "ice_events": "Jäätyminen ja jäänlähtö",
-          "surface_temperature": "Pintaveden lämpötila"
+          "surface_temperature": "Pintaveden lämpötila",
+          "snow_load": "Lumikuorma"
         },
         "menu_option_descriptions": {
           "water_level": "Kuinka korkealla järven tai joen vedenpinta on, yleensä metreinä merenpinnasta N2000-korkeusjärjestelmässä.",
@@ -22,7 +23,19 @@
           "snow_course": "Kuinka paljon vettä lumessa on, maastossa samalta linjalta mitattuna, millimetreinä vettä (mm).",
           "ice": "Kuinka paksua jää on kairauspaikalla, senttimetreinä (cm), ja mitä se kantaa.",
           "ice_events": "Päivämäärät, joina vesi jäätyi ja jäät lähtivät.",
-          "surface_temperature": "Kuinka lämmintä vesi on lähellä pintaa, celsiusasteina (°C)."
+          "surface_temperature": "Kuinka lämmintä vesi on lähellä pintaa, celsiusasteina (°C).",
+          "snow_load": "Kuinka paljon maassa oleva lumi painaa itse valitussa paikassa, kilogrammoina neliömetriä kohti (kg/m²). Luku on Syken lumimallin laskema, ja mukana on noin viikon ennuste."
+        }
+      },
+      "snow_load": {
+        "title": "Valitse paikka",
+        "description": "Syken lumimalli laskee lumikuorman neliökilometrin ruutuihin. Merellä ja pienillä saarilla ei ole omaa arvoa, joten niille käytetään lähintä arvoa enintään {reach} kilometrin päästä.",
+        "data": {
+          "name": "Nimi",
+          "location": "Sijainti"
+        },
+        "data_description": {
+          "name": "Laitteen nimi, esimerkiksi Mökki."
         }
       },
       "place": {
@@ -36,15 +49,18 @@
       }
     },
     "error": {
-      "unknown_station": "Valitse asema listalta."
+      "unknown_station": "Valitse asema listalta.",
+      "no_snow_model": "Lumimallissa ei ole arvoa {reach} kilometrin säteellä tästä paikasta.",
+      "cannot_connect": "Syken palveluun ei saatu yhteyttä. Yritä hetken päästä uudelleen."
     },
     "abort": {
       "already_configured": "Tämä asema on jo lisätty.",
+      "place_configured": "Tämän paikan lumikuorma on jo lisätty.",
       "cannot_connect": "Syken palveluun ei saatu yhteyttä. Yritä hetken päästä uudelleen.",
       "measurement_added": "Mittaus lisättiin asemalle {station}."
     },
     "create_entry": {
-      "default": "Hydrologiakortin resurssi on nyt lisätty. Päivitä selain, jotta kortti on käytettävissä ja näkyy korttivalitsimessa."
+      "default": "Hydrologiakortin ja lumikuormakortin resurssit on nyt lisätty. Päivitä selain, jotta kortit ovat käytettävissä ja näkyvät korttivalitsimessa."
     }
   },
   "selector": {
@@ -159,6 +175,14 @@
         "state_attributes": {
           "measured": {
             "name": "Mitattu"
+          }
+        }
+      },
+      "snow_load": {
+        "name": "Lumikuorma",
+        "state_attributes": {
+          "forecast": {
+            "name": "Ennuste"
           }
         }
       },

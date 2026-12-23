@@ -37,12 +37,12 @@ def test_a_place_sharing_its_name_is_told_apart_by_its_id() -> None:
     assert label(place, False, None) == "Esimerkkikoski, ylä, Kouvola"
 
 
-async def pick(hass: HomeAssistant, quantity: str) -> dict:
-    with patch(PLACES_CALL, AsyncMock(return_value=[FAR, NOWHERE, ICE, NEAR])):
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+async def pick(hass: HomeAssistant, quantity: str, places: AsyncMock | None = None) -> dict:
+    result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["type"] is FlowResultType.MENU
     assert quantity in result["menu_options"]
-    return await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": quantity})
+    with patch(PLACES_CALL, places or AsyncMock(return_value=[FAR, NOWHERE, ICE, NEAR])):
+        return await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": quantity})
 
 
 async def test_the_places_of_the_measurement_are_listed_nearest_first(hass: HomeAssistant) -> None:
@@ -90,9 +90,7 @@ async def test_a_measurement_is_added_once(hass: HomeAssistant, syke) -> None:
 async def test_a_second_place_of_a_quantity_is_a_station_of_its_own(hass: HomeAssistant, syke) -> None:
     twin = Place(9505, Quantity.WATER_LEVEL, NEAR.name, NEAR.municipality, 62.91, 27.68)
     await add(hass, "water_level", NEAR)
-    with patch(PLACES_CALL, AsyncMock(return_value=[NEAR, twin])):
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "water_level"})
+    result = await pick(hass, "water_level", AsyncMock(return_value=[NEAR, twin]))
     options = result["data_schema"].schema["station"].config["options"]
     assert options == [f"{NAME}, Kuopio (9501) · 1 km", f"{NAME}, Kuopio (9505) · 2 km"]
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"station": options[1]})
@@ -108,8 +106,7 @@ async def test_typed_text_is_not_a_station(hass: HomeAssistant) -> None:
 
 
 async def test_an_unreachable_syke_ends_the_flow(hass: HomeAssistant) -> None:
-    with patch(PLACES_CALL, AsyncMock(side_effect=SykeError("down"))):
-        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    result = await pick(hass, "water_level", AsyncMock(side_effect=SykeError("down")))
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "cannot_connect"
 
