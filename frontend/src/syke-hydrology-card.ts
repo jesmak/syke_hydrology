@@ -41,7 +41,7 @@ import "./editor";
 import { formatDay, formatFullDay, formatNumber, languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { lineRest, measureLine, placeDialog, problem } from "./look";
+import { closeBeside, lineRest, measureLine, placeDialog, problem } from "./look";
 import type { LineFit, LinePart } from "./look";
 import { cardEntities, partsOf, stationEntities, stationSensor } from "./sensors";
 import { heightPx, removedOptions, rowsOf, validCount, validHeight } from "./size";
@@ -332,7 +332,8 @@ export class SykeHydrologyCard extends LitElement {
                     class="look-dialog"
                     aria-label=${reading?.title || reading?.main || nothing}
                     @close=${this.wholeClosed}
-                    @click=${this.wholeClicked}
+                    @pointerdown=${closeBeside}
+                    @click=${closeBeside}
                 ></dialog>`;
         }
         if (trouble) {
@@ -1004,16 +1005,6 @@ export class SykeHydrologyCard extends LitElement {
         this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
         this.inner = undefined;
         this.renderRoot.querySelector<HTMLElement>(".look-line")?.focus();
-    };
-
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    private readonly wholeClicked = (event: MouseEvent): void => {
-        const dialog = event.currentTarget as HTMLDialogElement;
-        const box = dialog.getBoundingClientRect();
-        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
-        if (event.target === dialog && outside) {
-            dialog.close();
-        }
     };
 
     // ---- Texts and numbers ----

@@ -12,7 +12,7 @@ import { daysBetween, steps, today, winterOf } from "./data";
 import { formatDay, formatFullDay, formatNumber, languageOf } from "./format";
 import type { HomeAssistant } from "./hass";
 import { browserLanguage, translate } from "./localize/localize";
-import { idsInfo, lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
+import { closeBeside, idsInfo, lineRest, measureLine, nothingToShow, placeDialog, problem } from "./look";
 import type { LineFit } from "./look";
 import {
     DEFAULT_ICON,
@@ -427,7 +427,8 @@ export class SykeSnowLoadCard extends LitElement {
                 class="look-dialog"
                 aria-label=${config.title?.trim() || this.text("title")}
                 @close=${this.wholeClosed}
-                @click=${this.wholeClicked}
+                @pointerdown=${closeBeside}
+                @click=${closeBeside}
             ></dialog>`;
     }
 
@@ -837,16 +838,6 @@ export class SykeSnowLoadCard extends LitElement {
         this.renderRoot.querySelector(".look-dialog")?.replaceChildren();
         this.inner = undefined;
         this.renderRoot.querySelector<HTMLElement>(".look-line")?.focus();
-    };
-
-    /** A tap on the backdrop, outside the dialog's box, closes it. */
-    private readonly wholeClicked = (event: MouseEvent): void => {
-        const dialog = event.currentTarget as HTMLDialogElement;
-        const box = dialog.getBoundingClientRect();
-        const outside = event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
-        if (event.target === dialog && outside) {
-            dialog.close();
-        }
     };
 }
 
